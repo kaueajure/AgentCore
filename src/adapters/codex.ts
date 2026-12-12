@@ -80,3 +80,112 @@ export function readCodexExec(input: string): CodexCapture {
   }
   return capture.finish();
 }
+
+const item = z.object({
+  type: z.string(),
+  id: z.string().max(128).optional(),
+  server: z.string().optional(),
+  tool: z.string().optional(),
+  status: z.string().optional(),
+  error: z.unknown().optional(),
+  exit_code: z.number().nullable().optional(),
+  result: z.unknown().optional(),
+});
+const toolKinds = new Set([
+  'command_execution',
+  'mcp_tool_call',
+  'file_change',
+  'web_search',
+  'collab_tool_call',
+  'dynamic_tool_call',
+]);
+const summaryResult = z.object({
+  content: z
+    .array(z.object({ type: z.literal('text'), text: z.string() }))
+    .length(1),
+});
+
+function validSummary(result: unknown): boolean {
+  const content = summaryResult.safeParse(result);
+  if (!content.success) return false;
+  try {
+    return z
+      .object({
+        replay: z.unknown(),
+        tokenSavings: z.null(),
+        billedCostSavings: z.null(),
+        recentSessions: z.array(z.unknown()),
+      })
+      .safeParse(JSON.parse(content.data.content[0]!.text)).success;
+  } catch {
+    return false;
+  }
+}
+
+export async function observeExperiment(lines: AsyncIterable<string | null>) {
+  const capture = createCodexCapture({ countCommands: false });
+  const calls = new Map<
+    string,
+    { kind: string; failed: boolean; summarySucceeded: boolean }
+  >();
+  let invalid = false;
+  let events = 0;
+  let errors = 0;
+  for await (const line of lines) {
+    if (line === null || ++events > 32768) {
+      invalid = true;
+      continue;
+    }
+    if (!line.trim()) continue;
+    try {
+      const raw: unknown = JSON.parse(line);
+      const event = z
+        .object({ type: z.string(), item: z.unknown().optional() })
+        .parse(raw);
+      capture.add(raw);
+      if (event.type === 'error' || event.type === 'turn.failed') errors++;
+      if (event.type === 'item.completed') {
+        const observed = item.parse(event.item);
+        if (observed.type === 'error') errors++;
+        if (observed.id && toolKinds.has(observed.type)) {
+          const failed =
+            observed.status === 'failed' ||
+            observed.error != null ||
+            (observed.exit_code != null && observed.exit_code !== 0);
+          calls.set(observed.id, {
+            kind: observed.type,
+            failed,
+            summarySucceeded:
+              !failed &&
+              observed.type === 'mcp_tool_call' &&
+              observed.server === 'agentcore' &&
+              observed.tool === 'agentcore_summary' &&
+              observed.status === 'completed' &&
+              validSummary(observed.result),
+          });
+        }
+      }
+    } catch {
+      invalid = true;
+    }
+  }
+  const items = [...calls.values()];
+  const tools = invalid
+    ? null
+    : {
+        commands: items.filter((value) => value.kind === 'command_execution')
+          .length,
+        mcp: items.filter((value) => value.kind === 'mcp_tool_call').length,
+        observedItems: items.length,
+        errors: errors + items.filter((value) => value.failed).length,
+        agentcoreSummarySucceeded: items.some(
+          (value) => value.summarySucceeded,
+        ),
+      };
+  try {
+    if (!invalid) return { capture: capture.finish(), tools };
+  } catch {
+    /* Missing terminal events leave usage unavailable. */
+  }
+  return { capture: null, tools };
+}

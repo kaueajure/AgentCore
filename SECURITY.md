@@ -22,6 +22,8 @@ Store originals only with explicit project and source opt-in, a bounded allowlis
 
 ## Evaluation
 
+Live experiment attempts require explicit authorization. They use a fresh project-scoped work directory and a verified Codex permission profile. The executor probes the agent's write access and denial of reads to the verifier and reference files. Workspace files are retained for review outside the SQLite report. Review the candidate before executing it with the independent verifier. Experimental metadata contains bounded evidence and hashes. Raw model output, tool output and credentials are excluded. A local Node permission profile reduces verifier access and the required review still applies.
+
 The offline benchmark runs declarative JSON artifact checks and reads bounded, checksum-pinned fixture files from the manifest directory. SQLite stores the run identity, digests, check verdicts and scoped measurements. With explicit retention, only transformed originals that match the entire fixed progress alphabet enter the protected project database. The [filter guide](docs/context-filtering.md) describes the quota, expiration and recovery scope.
 
 Accept verifier process definitions only from a locally reviewed manifest explicitly selected by the operator. Pin the checkout and allowlisted executables, use argument arrays with shell disabled, validate the working directory and exclude inherited credentials when spawning verifiers. Run repository code only in a disposable environment appropriate to its trust level. The toolkit is not an execution sandbox. Live model runs that might cost money require prior authorization.

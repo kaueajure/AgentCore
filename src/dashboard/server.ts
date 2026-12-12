@@ -4,8 +4,9 @@ import { projectFor } from '../storage/project.js';
 import type { Project } from '../storage/project.js';
 import { openStore } from '../storage/sqlite.js';
 import { getBenchmark, listBenchmarks } from '../storage/benchmarks.js';
+import { experiments } from '../storage/experiments.js';
 import { readSessionReports } from '../storage/session-report.js';
-import { economyPage, layout, sessionsPage } from './view.js';
+import { economyPage, experimentsPage, layout, sessionsPage } from './view.js';
 import { stylesheet } from './style.js';
 
 const host = '127.0.0.1';
@@ -52,6 +53,18 @@ async function render(project: Project, request: URL) {
         active,
         project.root,
         sessionsPage(
+          rows.slice(0, pageSize),
+          Math.floor(page),
+          rows.length > pageSize,
+        ),
+      );
+    }
+    if (request.pathname === '/experiments') {
+      const rows = db ? experiments(db, project, pageSize + 1, offset) : [];
+      return layout(
+        'experiments',
+        project.root,
+        experimentsPage(
           rows.slice(0, pageSize),
           Math.floor(page),
           rows.length > pageSize,
@@ -109,7 +122,11 @@ export async function startDashboard(
         respond(response, 404, 'Página indisponível.', 'text/plain');
       } else if (url.pathname === '/dashboard.css') {
         respond(response, 200, stylesheet, 'text/css');
-      } else if (url.pathname === '/' || url.pathname === '/sessions') {
+      } else if (
+        url.pathname === '/' ||
+        url.pathname === '/sessions' ||
+        url.pathname === '/experiments'
+      ) {
         respond(response, 200, await render(project, url));
       } else {
         respond(response, 404, 'Página indisponível.', 'text/plain');

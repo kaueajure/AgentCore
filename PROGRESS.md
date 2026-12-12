@@ -1,5 +1,12 @@
 # Progress
 
+## Experimental Codex runner
+
+- Added `experiment preflight`, `run`, `workspace`, `verify`, `recover`, `show`, `list` and `compare`. Each attempt has a separate workspace and a project-scoped SQLite record. Tool counts and provider usage use the existing Codex adapter, and the bundled native verifier supplies the independent verdict after candidate review. The local dashboard shows attempt history and comparison availability.
+- The previous Codex attempts returned exit zero and unchanged candidate hashes. Both failed independent acceptance. The recorded write probe does not identify why the model left those candidates unchanged. The new runner preserves the original tasks and records hashes, permissions, outcome and verifier evidence separately.
+- Preflight on Windows confirmed Codex 0.177.1, ChatGPT sign-in, writable sandbox workspace, denied reads of the verifier and reference source, direct MCP stdio, and both native task calibrations. There were no new provider model requests. A real MCP smoke and baseline still require explicit authorization. The AgentCore transformation arm remains unavailable until real model delivery is demonstrated.
+- On Windows with Node 24.22.1, clean npm install, typecheck, lint, format check, build, native calibration, installed-package checks and `git diff --check` passed. Vitest passed 71 tests and skipped the Unix-only executable case. The experiment tests cover the live-authorization gate, unavailable strategy, project isolation, recovery, verifier output, dashboard rendering and bounded JSONL evidence. Hosted CI for this change remains pending.
+
 ## Functional integration validation — 0.3.2
 
 - [GitHub Actions run 49011868112](https://github.com/kaueajure/AgentCore/actions/runs/49011868112) passed all six jobs for commit `f934904ea3bf34ae354883039b36aeea909dfcac`. Windows, Linux and macOS each passed at Node 24.15.0 and 24.x. The workflow covers the package and synthetic fixture checks. Model execution is outside this CI evidence.

@@ -52,6 +52,11 @@ export async function maintainData(
         removal,
         removal,
       );
+      count += remove(
+        "DELETE FROM experiments WHERE state <> 'running' AND (? IS NULL OR started_at <= ?)",
+        removal,
+        removal,
+      );
       count += remove(`DELETE FROM sessions WHERE NOT EXISTS
         (SELECT 1 FROM events WHERE session_id = sessions.id)
         AND NOT EXISTS (SELECT 1 FROM usage_metrics WHERE session_id = sessions.id)`);

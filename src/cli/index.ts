@@ -7,6 +7,7 @@ import type { BenchmarkOptions } from './benchmark.js';
 import { readJson, readUtf8 } from './input.js';
 import type { ProjectOptions, ReportOptions } from './observability.js';
 import type { RuntimePaths } from '../installation/settings.js';
+import { registerExperiments } from './experiment-command.js';
 
 type CliOutput = Required<Pick<OutputConfiguration, 'writeOut' | 'writeErr'>>;
 
@@ -59,6 +60,9 @@ export async function runCli(
 
   let status: 0 | 1 | 2 = 0;
   const hook = args[0] === 'hook';
+  registerExperiments(program, version, output, runtime, (value) => {
+    status = value;
+  });
 
   projectOptions(
     program

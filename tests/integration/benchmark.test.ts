@@ -265,7 +265,7 @@ describe('benchmark replay', () => {
     const db = new DatabaseSync(databasePath());
     try {
       db.exec(
-        'DROP TABLE artifacts; DROP TABLE transformations; DROP TABLE eval_results; DROP TABLE tasks; DROP TABLE eval_runs; PRAGMA user_version = 1;',
+        'DROP TABLE experiments; DROP TABLE artifacts; DROP TABLE transformations; DROP TABLE eval_results; DROP TABLE tasks; DROP TABLE eval_runs; PRAGMA user_version = 1;',
       );
     } finally {
       db.close();
@@ -352,7 +352,7 @@ describe('offline progress filtering', () => {
     const db = new DatabaseSync(databasePath());
     try {
       db.exec(
-        'DROP TABLE artifacts; DROP TABLE transformations; PRAGMA user_version = 2;',
+        'DROP TABLE experiments; DROP TABLE artifacts; DROP TABLE transformations; PRAGMA user_version = 2;',
       );
     } finally {
       db.close();

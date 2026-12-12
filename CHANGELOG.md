@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Codex experiments
+
+- Project-scoped live experiment records, native task preparation, verified isolation and explicit model-run authorization.
+- Independent candidate verification and experiment history in the existing dashboard. The Codex transformation arm remains unavailable pending validation on a real model.
+
 ## Unreleased — Stabilization
 
 - Normalize repository text to LF on all checkouts.

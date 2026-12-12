@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import type { MetricReading } from '../core/contracts.js';
+import type { Experiment } from '../evaluation/experiment.js';
 import { benchmarkPairs, benchmarkReport } from '../evaluation/report.js';
 import type { BenchmarkRun } from '../evaluation/run.js';
 import type { SessionReport } from '../storage/session-report.js';
@@ -66,7 +67,7 @@ const reasons: Record<string, string> = {
 };
 
 export function layout(
-  active: 'economy' | 'sessions',
+  active: 'economy' | 'sessions' | 'experiments',
   root: string,
   content: string,
 ) {
@@ -75,7 +76,7 @@ export function layout(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${active === 'economy' ? 'Economia' : 'Sessões'} · AgentCore</title>
+  <title>${{ economy: 'Economia', sessions: 'Sessões', experiments: 'Experimentos' }[active]} · AgentCore</title>
   <link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
@@ -85,6 +86,7 @@ export function layout(
     <nav aria-label="Seções do painel">
       <a href="/" ${active === 'economy' ? 'aria-current="page"' : ''}><span aria-hidden="true">↘</span> Economia</a>
       <a href="/sessions" ${active === 'sessions' ? 'aria-current="page"' : ''}><span aria-hidden="true">≡</span> Sessões</a>
+      <a href="/experiments" ${active === 'experiments' ? 'aria-current="page"' : ''}>Experimentos</a>
     </nav>
     <div class="rail-foot"><span></span> Painel local</div>
   </aside>
@@ -94,6 +96,47 @@ export function layout(
   </div>
 </body>
 </html>`;
+}
+
+export function experimentsPage(
+  rows: Experiment[],
+  page: number,
+  next: boolean,
+) {
+  const reading = (value: number | null | undefined, suffix = '') =>
+    value == null ? 'Indisponível' : format(value) + suffix;
+  const state = {
+    running: 'Em execução',
+    finished: 'Execução encerrada',
+    interrupted: 'Interrompida',
+    unavailable: 'Indisponível',
+  };
+  return `<div class="page-head"><h1>Experimentos</h1></div>
+    <p>A comparação entre baseline e AgentCore está indisponível. A transformação contextual do Codex ainda precisa ser validada.</p>
+    ${
+      rows.length
+        ? `<div class="session-list">${rows
+            .map((run) => {
+              const verified = run.verification
+                ? run.verification.passed
+                  ? 'Aprovada'
+                  : 'Reprovada'
+                : 'Sem veredito';
+              const values = run.usage?.values;
+              const regressions = run.verification?.checks.filter(
+                (check) => check.kind === 'regression' && !check.passed,
+              ).length;
+              return `<details class="session panel"><summary><strong class="session-label">${escape(run.task)}</strong><span>${run.purpose === 'mcp-smoke' ? 'Teste de MCP' : run.arm === 'baseline' ? 'Baseline' : 'AgentCore'}</span><span>${verified}</span><time datetime="${escape(run.startedAt)}">${formatDate(run.startedAt)}</time></summary>
+      <dl><dt>Tentativa</dt><dd><code>${escape(run.id)}</code></dd><dt>Estado</dt><dd>${state[run.state]}</dd><dt>Modelo solicitado</dt><dd>${escape(run.requestedModel)}</dd>
+      <dt>Estratégia</dt><dd>${run.strategy === 'identity' ? 'Saída original' : 'Indisponível'}</dd><dt>Duração</dt><dd>${reading(run.elapsedMs, ' ms')}</dd>
+      <dt>Tokens de entrada</dt><dd>${reading(values?.input_tokens)}</dd><dt>Tokens de saída</dt><dd>${reading(values?.output_tokens)}</dd><dt>Tokens de cache lidos</dt><dd>${reading(values?.cache_read_tokens)}</dd>
+      <dt>Chamadas de comando</dt><dd>${reading(run.tools?.commands)}</dd><dt>Chamadas MCP</dt><dd>${reading(run.tools?.mcp)}</dd><dt>Erros observados</dt><dd>${reading(run.tools?.errors)}</dd><dt>Regressões</dt><dd>${reading(regressions)}</dd><dt>Custo faturado</dt><dd>Indisponível</dd></dl>
+      ${run.errors.length ? `<p>Ocorrências: ${escape(run.errors.join(', '))}</p>` : ''}</details>`;
+            })
+            .join('')}</div>`
+        : '<section class="panel empty"><p>Nenhuma tentativa registrada neste projeto.</p></section>'
+    }
+    ${pager('/experiments', page, next)}`;
 }
 
 function metric(title: string, value: string, detail: string, primary = false) {

@@ -19,6 +19,9 @@
   },
   "files": [
     "dist",
+    "scripts/check-native-pilot.mjs",
+    "benchmarks/native/tasks.mjs",
+    "benchmarks/native/pilot-lock.json",
     "CHANGELOG.md",
     "SECURITY.md"
   ],

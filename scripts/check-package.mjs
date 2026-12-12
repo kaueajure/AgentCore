@@ -46,6 +46,11 @@ try {
   assert.equal(inventory.length, 1);
   const [packed] = inventory;
   const paths = packed.files.map(({ path }) => path);
+  const experimentFiles = [
+    'scripts/check-native-pilot.mjs',
+    'benchmarks/native/tasks.mjs',
+    'benchmarks/native/pilot-lock.json',
+  ];
   for (const file of [
     manifest.bin.agentcore,
     'dist/index.js',
@@ -54,6 +59,7 @@ try {
     'LICENSE',
     'CHANGELOG.md',
     'SECURITY.md',
+    ...experimentFiles,
   ]) {
     assert(paths.includes(file), `Missing from tarball: ${file}`);
   }
@@ -67,6 +73,7 @@ try {
           'LICENSE',
           'CHANGELOG.md',
           'SECURITY.md',
+          ...experimentFiles,
         ].includes(path),
     ),
   );
@@ -125,6 +132,29 @@ try {
   );
   const dataDirectory = join(temporaryDirectory, 'private test storage');
   const scope = ['--project', temporaryDirectory, '--data-dir', dataDirectory];
+  const packagedVerifier = join(
+    temporaryDirectory,
+    'node_modules',
+    manifest.name,
+    experimentFiles[0],
+  );
+  const calibration = JSON.parse(
+    execFileSync(process.execPath, [packagedVerifier], {
+      cwd: temporaryDirectory,
+      encoding: 'utf8',
+      timeout: 15_000,
+    }),
+  );
+  assert.equal(calibration.mode, 'verifier-calibration');
+  assert.equal(calibration.results.length, 2);
+  const experimentList = JSON.parse(
+    execFileSync(process.execPath, [entry, 'experiment', 'list', ...scope], {
+      cwd: temporaryDirectory,
+      encoding: 'utf8',
+      timeout: 15_000,
+    }),
+  );
+  assert.deepEqual(experimentList, []);
   const settingsPath = join(settingsDirectory, 'settings.local.json');
   const initial = '{\r\n  "hooks": {}\r\n}\r\n';
   writeFileSync(settingsPath, initial);

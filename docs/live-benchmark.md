@@ -26,6 +26,38 @@ The [recorded baseline](../benchmarks/native/baseline-evidence.json) covers one 
 
 The 0.3.2 functional checks recalibrated both native task bases and references. They also verified Claude's Bash result on a loopback model-protocol fixture. A scripted server can verify request shape and pass-through but yields no evidence of a model's quality or usable token and cost figures. A standalone live baseline can follow the existing authorization gate. A paired efficiency benchmark first needs a real model smoke, matched task conditions, verified tool-result delivery for the chosen strategy, and comparable outcome and usage evidence. See [current evidence](../PROGRESS.md).
 
+## Codex experiment commands
+
+From a built checkout or with the installed CLI, run preflight first. The command checks the native CLI flags and existing ChatGPT login, proves that the sandbox can write inside a disposable workspace and cannot read the verifier or reference source, makes a local MCP stdio call, and calibrates both pinned tasks. On Windows the runner requires the native Codex executable and MXC. Run preflight on each host to verify its sandbox before attempting live execution.
+
+```sh
+node dist/cli/bin.js experiment preflight
+npm run test:native
+```
+
+After explicit authorization for the experiment and the account's possible consumption, choose a model available on the authorized account. Use the same exact model identifier for repeats. Start with a separate MCP smoke. Its production JSONL must contain a successful `agentcore_summary` completion with a valid result. The smoke explicitly approves only the local read-only AgentCore server and checks that the candidate stayed unchanged. It does not enter the task baseline.
+
+```sh
+node dist/cli/bin.js experiment run sqlite-rollback --model MODEL_ID --mcp-smoke --authorize-live
+node dist/cli/bin.js experiment run sqlite-rollback --model MODEL_ID --authorize-live
+node dist/cli/bin.js experiment list
+node dist/cli/bin.js experiment compare
+node dist/cli/bin.js experiment workspace ATTEMPT_ID
+node dist/cli/bin.js experiment verify ATTEMPT_ID --reviewed
+node dist/cli/bin.js experiment show ATTEMPT_ID
+node dist/cli/bin.js dashboard
+```
+
+`--authorize-live` represents the operator's explicit approval for that invocation. It does not check remaining quota or cap provider charges. Confirm the account's allowance, purchased balance and recharge settings independently when authorization covers included quota only. The launcher accepts ChatGPT sign-in, uses fresh ephemeral local turns, selects the OpenAI provider explicitly, skips user configuration and exec rules, and disables the agent shell's network access and ordinary contextual hooks. Existing account and managed policies still apply. The product records neither credentials nor provider transcripts.
+
+The executor gives each attempt its own workspace and unique ID. The project used for `--project` owns the record in its existing SQLite database. Use the same `--project` and `--data-dir` for every command in a run and for the dashboard. The record contains the pinned suite, start and final candidate hashes, prompt digest, requested model, agent and AgentCore versions, environment, terminal state, tool observations and allowlisted usage. JSONL usage has provider provenance. Unknown actual model identity and billing remain unavailable. SQLite rejects a duplicate provider session ID within a project. A nonzero exit, an incomplete JSONL stream and a verifier rejection remain distinct.
+
+Review `solution.mjs` from `experiment workspace` before using `--reviewed`. The verifier runs candidate code in a separate bounded Node process with a blank environment and filesystem permissions. Reference code and checks stay in the packaged verifier, outside the agent workspace. Local workspaces contain the retained candidate and can be inspected or removed separately after review. Pruning and purging project metadata remove completed attempt records from SQLite. Repeating `run` creates a new workspace. `experiment recover ATTEMPT_ID` marks an abandoned attempt as interrupted after both recorded processes are inactive. A recovered candidate can be reviewed and verified without inventing usage or rerunning the model.
+
+The previous real pilot's two candidates were byte-identical to their starting states. Both processes exited zero and both acceptance checks rejected the candidates. A separate native write probe succeeded, so the evidence does not identify the cause of the missing edits. Keep the same calibrated first task for the next baseline, give an explicit instruction to edit the file, and record the outcome before changing tasks.
+
+`experiment run TASK --model MODEL_ID --arm agentcore` records the unavailable strategy and performs no model request. The comparison in the dashboard remains unavailable until a version-pinned hook strategy demonstrates exactly what reaches a real model and matched task attempts provide comparable quality and usage. Offline byte deltas remain in the replay section. [Codex noninteractive flags](https://learn.chatgpt.com/docs/cli/reference) · [Sandbox profiles](https://learn.chatgpt.com/docs/permissions) · [Codex hook contract](https://learn.chatgpt.com/docs/hooks#posttooluse)
+
 ## Original SWE-bench path
 
 The [pilot candidate list](../benchmarks/live/pilot-candidates.json) pins two real issue-based tasks from SWE-bench Verified. Astropy exercises nested model behavior and Django exercises validation behavior. Their base commits, environment commits and verifier criteria digests were checked against the public dataset. These Python tasks cover pilot mechanics and a narrow workload. Add application and build-heavy tasks from other stacks before drawing a broader product conclusion. [Pinned dataset](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a) · [Pinned verifier](https://github.com/SWE-bench/SWE-bench/tree/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e)

@@ -78,6 +78,17 @@ const migrations = [
   ) STRICT;
   CREATE INDEX artifact_expiration ON artifacts(expires_at);
 `,
+  `
+  CREATE TABLE experiments (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    started_at TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('running', 'finished', 'interrupted', 'unavailable')),
+    session_id TEXT UNIQUE,
+    evidence TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX experiment_history ON experiments(project_id, started_at DESC, id DESC);
+`,
 ] as const;
 
 export function transaction<T>(

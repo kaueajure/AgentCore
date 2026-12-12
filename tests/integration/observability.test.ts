@@ -227,7 +227,7 @@ describe('passive observation', () => {
     renameSync(moved, dbPath);
 
     const db = new DatabaseSync(dbPath);
-    db.exec('PRAGMA user_version = 4');
+    db.exec('PRAGMA user_version = 5');
     db.close();
     expect((await cli(['report'])).code).toBe(1);
   });

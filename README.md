@@ -52,6 +52,8 @@ The [context filtering guide](docs/context-filtering.md) covers the optional pro
 
 Use `npm run test:native` to calibrate the native pilot tasks. The [live benchmark protocol](docs/live-benchmark.md) covers Windows preparation and Codex usage imports.
 
+Use `node dist/cli/bin.js experiment preflight` to check Codex authentication, sandbox isolation, MCP stdio and the native verifier without making a model request. After authorizing a live run, use the [experiment commands](docs/live-benchmark.md#codex-experiment-commands). Results appear in the existing dashboard under **Experimentos**.
+
 ## Verify changes
 
 ```sh
