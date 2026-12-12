@@ -2,8 +2,15 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { dirname, extname } from 'node:path';
 import process from 'node:process';
+import { z } from 'zod';
 import { observeExperiment } from '../adapters/codex.js';
+import {
+  classifyCodexFailure,
+  isModelIdentifier,
+} from '../adapters/codex-diagnostics.js';
+import type { CodexDiagnosticCode } from '../adapters/codex-diagnostics.js';
 import { ExperimentError } from '../evaluation/experiment.js';
+import type { ExperimentDiagnostics } from '../evaluation/experiment.js';
 import { installedExecutable } from '../installation/executable.js';
 import { boundedLines } from './lines.js';
 
@@ -61,15 +68,7 @@ export function isolatedArguments() {
 }
 
 export function codexDiagnostics() {
-  const binary = installedExecutable('codex');
-  if (
-    !binary ||
-    (process.platform === 'win32' && extname(binary).toLowerCase() !== '.exe')
-  ) {
-    throw new ExperimentError(
-      'The experiment requires a native Codex executable on PATH.',
-    );
-  }
+  const binary = nativeCodex();
   const inspect = (args: string[]) =>
     execFileSync(binary, args, {
       env: codexEnv(),
@@ -104,6 +103,64 @@ export function codexDiagnostics() {
     login.status === 0 &&
     /^Logged in using ChatGPT\s*$/m.test(login.stdout + '\n' + login.stderr);
   return { binary, version, chatgpt };
+}
+
+function nativeCodex() {
+  const binary = installedExecutable('codex');
+  if (
+    !binary ||
+    (process.platform === 'win32' && extname(binary).toLowerCase() !== '.exe')
+  ) {
+    throw new ExperimentError(
+      'The experiment requires a native Codex executable on PATH.',
+    );
+  }
+  return binary;
+}
+
+export function codexModels(binary = nativeCodex()) {
+  try {
+    const output = execFileSync(
+      binary,
+      ['debug', 'models', '-c', 'model_provider="openai"'],
+      {
+        env: codexEnv(),
+        encoding: 'utf8',
+        timeout: 15_000,
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
+    const { models } = z
+      .object({
+        models: z
+          .array(z.object({ slug: z.string(), visibility: z.string() }))
+          .max(1000),
+      })
+      .parse(JSON.parse(output));
+    return [
+      ...new Set(
+        models
+          .filter(
+            (entry) =>
+              entry.visibility === 'list' && isModelIdentifier(entry.slug),
+          )
+          .map((entry) => entry.slug),
+      ),
+    ];
+  } catch {
+    throw new ExperimentError(
+      'Could not read the Codex model catalog. Check the local CLI and sign-in.',
+    );
+  }
+}
+
+export function requireAvailableModel(model: string, models: string[]) {
+  if (!models.includes(model))
+    throw new ExperimentError(
+      'Model unavailable in the Codex catalog. Run agentcore experiment models to see available identifiers.',
+    );
 }
 
 export function probeSandbox(
@@ -162,7 +219,7 @@ export function launchExperiment(
   timeoutMs: number,
   mcpConfig: string[],
 ) {
-  const child = spawn(
+  return observeCodexProcess(
     binary,
     [
       'exec',
@@ -177,31 +234,107 @@ export function launchExperiment(
       ...mcpConfig,
       '-',
     ],
-    {
-      cwd: workspace,
-      env: codexEnv(),
-      stdio: ['pipe', 'pipe', 'ignore'],
-      windowsHide: true,
-    },
+    workspace,
+    prompt,
+    timeoutMs,
   );
+}
+
+async function readStderr(stream: import('node:stream').Readable) {
+  const reasons = new Set<CodexDiagnosticCode>();
+  let present = false;
+  let truncated = false;
+  try {
+    for await (const line of boundedLines(stream, 16 * 1024)) {
+      present = true;
+      if (line === null) {
+        truncated = true;
+        continue;
+      }
+      const reason = classifyCodexFailure(line);
+      if (reason) reasons.add(reason);
+    }
+  } catch {
+    truncated = true;
+  }
+  return { stderr: { present, truncated }, stderrReasons: [...reasons] };
+}
+
+export function observeCodexProcess(
+  binary: string,
+  args: string[],
+  workspace: string,
+  prompt: string,
+  timeoutMs: number,
+) {
+  const child = spawn(binary, args, {
+    cwd: workspace,
+    env: codexEnv(),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     child.kill('SIGKILL');
   }, timeoutMs);
-  child.stdin.on('error', () => child.kill());
-  child.stdin.end(prompt);
-  const exited = new Promise<number | null>((resolve) => {
-    child.on('error', () => {});
-    child.once('close', (code) => resolve(code));
+  let started = false;
+  let spawnError: string | null = null;
+  let stdinError = false;
+  child.once('spawn', () => {
+    started = true;
   });
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    if (!started)
+      spawnError = [
+        'ENOENT',
+        'EACCES',
+        'EPERM',
+        'EINVAL',
+        'ENOEXEC',
+        'EMFILE',
+        'ENFILE',
+        'ENOMEM',
+        'EAGAIN',
+      ].includes(error.code ?? '')
+        ? error.code!
+        : 'UNKNOWN';
+  });
+  child.stdin.on('error', () => {
+    stdinError = true;
+  });
+  const exited = new Promise<{
+    exitCode: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) => {
+    child.once('close', (exitCode, signal) => resolve({ exitCode, signal }));
+  });
+  child.stdin.end(prompt);
   const evidence = Promise.all([
     exited,
-    observeExperiment(boundedLines(child.stdout)),
+    observeExperiment(boundedLines(child.stdout)).catch(() =>
+      observeExperiment([null]),
+    ),
+    readStderr(child.stderr),
   ])
-    .then(([exitCode, observations]) => ({
-      exitCode,
+    .then(([{ exitCode, signal }, observations, stderr]) => ({
+      exitCode: started ? exitCode : null,
       timedOut,
+      process: {
+        started,
+        signal,
+        spawnError,
+        termination: (spawnError
+          ? 'spawn-error'
+          : timedOut
+            ? 'timeout'
+            : stdinError && exitCode === null
+              ? 'stdin-error'
+              : signal
+                ? 'signal'
+                : 'exit') as ExperimentDiagnostics['process']['termination'],
+      },
+      ...stderr,
       ...observations,
     }))
     .finally(() => clearTimeout(timer));

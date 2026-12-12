@@ -17,6 +17,8 @@ import {
   verifyExperiment,
 } from './experiment.js';
 import type { ProjectOptions } from './observability.js';
+import { isModelIdentifier } from '../adapters/codex-diagnostics.js';
+import { codexModels } from './experiment-runtime.js';
 
 export function registerExperiments(
   program: Command,
@@ -48,6 +50,16 @@ export function registerExperiments(
     return id.toLowerCase();
   };
   root
+    .command('models')
+    .description('List model identifiers from Codex without starting a turn')
+    .action(() => {
+      try {
+        json(codexModels());
+      } catch (error) {
+        handle(error);
+      }
+    });
+  root
     .command('preflight')
     .description('Check Codex and calibrate the verifier without a model')
     .action(() => {
@@ -74,8 +86,10 @@ export function registerExperiments(
       .description('Start a fresh, authorized Codex attempt'),
   )
     .requiredOption('--model <id>', 'Pinned Codex model', (value: string) => {
-      if (!/^[A-Za-z0-9_.-]{1,100}$/.test(value))
-        throw new InvalidArgumentError('Expected a model identifier.');
+      if (!isModelIdentifier(value))
+        throw new InvalidArgumentError(
+          'Use a real model identifier from agentcore experiment models.',
+        );
       return value;
     })
     .option(

@@ -183,8 +183,12 @@ export async function runCli(
       },
     );
 
-  projectOptions(program.command('mcp', { hidden: true })).action(
-    async (options: ProjectOptions) => {
+  projectOptions(program.command('mcp', { hidden: true }))
+    .option(
+      '--experiment-smoke',
+      'Record local MCP lifecycle markers for the experiment',
+    )
+    .action(async (options: ProjectOptions & { experimentSmoke?: boolean }) => {
       try {
         const { serveMcp } = await import('./mcp.js');
         await serveMcp(input(), output.writeOut, options, version);
@@ -194,8 +198,7 @@ export async function runCli(
           'AgentCore MCP could not open the configured project.\n',
         );
       }
-    },
-  );
+    });
 
   projectOptions(
     program

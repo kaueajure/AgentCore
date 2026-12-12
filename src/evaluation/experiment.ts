@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { UsageSnapshot } from '../metrics/usage.js';
+import type { CodexDiagnostic } from '../adapters/codex-diagnostics.js';
 
 export class ExperimentError extends Error {}
 
@@ -19,6 +20,41 @@ export const verification = z.object({
   checks: z.array(check).min(1).max(32),
 });
 export type Verification = z.infer<typeof verification>;
+
+export interface ExperimentDiagnostics {
+  process: {
+    started: boolean | null;
+    termination:
+      | 'exit'
+      | 'signal'
+      | 'timeout'
+      | 'spawn-error'
+      | 'stdin-error'
+      | 'preflight'
+      | 'interrupted';
+    signal: string | null;
+    spawnError: string | null;
+  };
+  stderr: { present: boolean; truncated: boolean };
+  reasons: CodexDiagnostic[];
+  modelAccepted: boolean | null;
+  modelFinished: boolean | null;
+  mcp: {
+    serverStarted: boolean | null;
+    toolDiscovered: boolean | null;
+    callAttempted: boolean | null;
+    callCompleted: boolean | null;
+    serverReplied: boolean | null;
+    responseReceived: boolean | null;
+    assessment:
+      | 'used'
+      | 'not-used'
+      | 'infrastructure-failure'
+      | 'tool-failure'
+      | 'not-reached'
+      | 'unknown';
+  } | null;
+}
 
 export interface Experiment {
   schemaVersion: 1;
@@ -58,6 +94,7 @@ export interface Experiment {
   usage: UsageSnapshot | null;
   billedCost: null;
   verification: Verification | null;
+  diagnostics?: ExperimentDiagnostics;
 }
 
 export const unavailableStrategy = 'no-validated-codex-output-transformation';

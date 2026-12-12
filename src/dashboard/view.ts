@@ -131,7 +131,8 @@ export function experimentsPage(
       <dt>Estratégia</dt><dd>${run.strategy === 'identity' ? 'Saída original' : 'Indisponível'}</dd><dt>Duração</dt><dd>${reading(run.elapsedMs, ' ms')}</dd>
       <dt>Tokens de entrada</dt><dd>${reading(values?.input_tokens)}</dd><dt>Tokens de saída</dt><dd>${reading(values?.output_tokens)}</dd><dt>Tokens de cache lidos</dt><dd>${reading(values?.cache_read_tokens)}</dd>
       <dt>Chamadas de comando</dt><dd>${reading(run.tools?.commands)}</dd><dt>Chamadas MCP</dt><dd>${reading(run.tools?.mcp)}</dd><dt>Erros observados</dt><dd>${reading(run.tools?.errors)}</dd><dt>Regressões</dt><dd>${reading(regressions)}</dd><dt>Custo faturado</dt><dd>Indisponível</dd></dl>
-      ${run.errors.length ? `<p>Ocorrências: ${escape(run.errors.join(', '))}</p>` : ''}</details>`;
+      ${run.errors.length ? `<p>Ocorrências: ${escape(run.errors.join(', '))}</p>` : ''}
+      ${run.diagnostics?.reasons.map(({ message }) => `<p>${escape(message)}</p>`).join('') ?? ''}</details>`;
             })
             .join('')}</div>`
         : '<section class="panel empty"><p>Nenhuma tentativa registrada neste projeto.</p></section>'

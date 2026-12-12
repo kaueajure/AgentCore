@@ -37,9 +37,14 @@ npm run test:native
 
 After explicit authorization for the experiment and the account's possible consumption, choose a model available on the authorized account. Use the same exact model identifier for repeats. Start with a separate MCP smoke. Its production JSONL must contain a successful `agentcore_summary` completion with a valid result. The smoke explicitly approves only the local read-only AgentCore server and checks that the candidate stayed unchanged. It does not enter the task baseline.
 
-```sh
-node dist/cli/bin.js experiment run sqlite-rollback --model MODEL_ID --mcp-smoke --authorize-live
-node dist/cli/bin.js experiment run sqlite-rollback --model MODEL_ID --authorize-live
+Use `experiment models` to query the installed Codex catalog without starting a model turn. The catalog can be cached and is not proof of account entitlement. The launcher rejects placeholders and model IDs absent from the selectable catalog before `codex exec`. The PowerShell example selects the first catalog entry and stops if the catalog is empty. Review the identifier and approve the run before executing either live command.
+
+```powershell
+$models = node dist/cli/bin.js experiment models | Out-String | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$models) { throw 'No Codex models available' }
+$model = @($models)[0]
+node dist/cli/bin.js experiment run sqlite-rollback --model $model --mcp-smoke --authorize-live
+node dist/cli/bin.js experiment run sqlite-rollback --model $model --authorize-live
 node dist/cli/bin.js experiment list
 node dist/cli/bin.js experiment compare
 node dist/cli/bin.js experiment workspace ATTEMPT_ID
@@ -56,7 +61,9 @@ Review `solution.mjs` from `experiment workspace` before using `--reviewed`. The
 
 The previous real pilot's two candidates were byte-identical to their starting states. Both processes exited zero and both acceptance checks rejected the candidates. A separate native write probe succeeded, so the evidence does not identify the cause of the missing edits. Keep the same calibrated first task for the next baseline, give an explicit instruction to edit the file, and record the outcome before changing tasks.
 
-`experiment run TASK --model MODEL_ID --arm agentcore` records the unavailable strategy and performs no model request. The comparison in the dashboard remains unavailable until a version-pinned hook strategy demonstrates exactly what reaches a real model and matched task attempts provide comparable quality and usage. Offline byte deltas remain in the replay section. [Codex noninteractive flags](https://learn.chatgpt.com/docs/cli/reference) · [Sandbox profiles](https://learn.chatgpt.com/docs/permissions) · [Codex hook contract](https://learn.chatgpt.com/docs/hooks#posttooluse)
+`experiment run sqlite-rollback --model $model --arm agentcore` records the unavailable strategy and performs no model request. The comparison in the dashboard remains unavailable until a version-pinned hook strategy demonstrates exactly what reaches a real model and matched task attempts provide comparable quality and usage. Offline byte deltas remain in the replay section. [Codex noninteractive flags](https://learn.chatgpt.com/docs/cli/reference) · [Sandbox profiles](https://learn.chatgpt.com/docs/permissions) · [Codex hook contract](https://learn.chatgpt.com/docs/hooks#posttooluse)
+
+New attempts show process startup, termination and a set of fixed diagnostic codes and messages. The runner reads bounded stderr lines and inspects JSONL errors locally. Provider text, filesystem paths and secrets from errors are excluded from the saved record. Smoke markers record server startup, a catalog sent to Codex, the incoming summary call and the server response. A valid completed Codex tool event supplies separate client-side result evidence. A listed tool does not establish that the model saw or used it. Unknown stages are null. Historical records remain readable without these fields.
 
 ## Original SWE-bench path
 

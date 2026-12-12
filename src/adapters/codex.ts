@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { UsageSnapshot } from '../metrics/usage.js';
+import { classifyCodexFailure } from './codex-diagnostics.js';
+import type { CodexDiagnosticCode } from './codex-diagnostics.js';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,115}$/);
 const count = z.int().nonnegative();
@@ -10,6 +12,7 @@ const totals = z.object({
   output_tokens: count,
   reasoning_output_tokens: count.optional(),
 });
+const partialTotals = totals.partial();
 const message = z.object({ type: z.string() });
 
 export interface CodexCapture {
@@ -19,10 +22,13 @@ export interface CodexCapture {
 }
 
 /** Extract allowlisted metadata from one fresh Codex exec turn. */
-export function createCodexCapture({ countCommands = true } = {}) {
+export function createCodexCapture({
+  countCommands = true,
+  partialUsage = false,
+} = {}) {
   let sessionId: string | undefined;
   let outcome: CodexCapture['outcome'] | undefined;
-  let usage: z.infer<typeof totals> | undefined;
+  let usage: z.infer<typeof partialTotals> | undefined;
   let started = false;
   const commands = new Set<string>();
 
@@ -40,7 +46,11 @@ export function createCodexCapture({ countCommands = true } = {}) {
       if (!sessionId || !started || outcome)
         throw new Error('Expected one Codex terminal event');
       outcome = type === 'turn.completed' ? 'completed' : 'failed';
-      if (outcome === 'completed')
+      if (partialUsage)
+        usage =
+          z.object({ usage: partialTotals.nullish() }).safeParse(raw).data
+            ?.usage ?? undefined;
+      else if (outcome === 'completed')
         usage = z.object({ usage: totals }).parse(raw).usage;
     } else if (type === 'item.completed' && started && !outcome) {
       const { item } = z.object({ item: message }).parse(raw);
@@ -122,8 +132,13 @@ function validSummary(result: unknown): boolean {
   }
 }
 
-export async function observeExperiment(lines: AsyncIterable<string | null>) {
-  const capture = createCodexCapture({ countCommands: false });
+export async function observeExperiment(
+  lines: AsyncIterable<string | null> | Iterable<string | null>,
+) {
+  const capture = createCodexCapture({
+    countCommands: false,
+    partialUsage: true,
+  });
   const calls = new Map<
     string,
     { kind: string; failed: boolean; summarySucceeded: boolean }
@@ -131,6 +146,30 @@ export async function observeExperiment(lines: AsyncIterable<string | null>) {
   let invalid = false;
   let events = 0;
   let errors = 0;
+  const reasons = new Set<CodexDiagnosticCode>();
+  let modelFinished: boolean | null = null;
+  let modelOutputObserved = false;
+  let callAttempted = false;
+  let callCompleted = false;
+  let responseReceived = false;
+  function note(value: unknown) {
+    const error = z
+      .union([
+        z.string(),
+        z.object({
+          message: z.string().optional(),
+          code: z.string().optional(),
+        }),
+      ])
+      .safeParse(value);
+    if (!error.success) return;
+    const reason = classifyCodexFailure(
+      typeof error.data === 'string'
+        ? error.data
+        : [error.data.code, error.data.message].join(' '),
+    );
+    if (reason) reasons.add(reason);
+  }
   for await (const line of lines) {
     if (line === null || ++events > 32768) {
       invalid = true;
@@ -140,10 +179,43 @@ export async function observeExperiment(lines: AsyncIterable<string | null>) {
     try {
       const raw: unknown = JSON.parse(line);
       const event = z
-        .object({ type: z.string(), item: z.unknown().optional() })
+        .object({
+          type: z.string(),
+          item: z.unknown().optional(),
+          message: z.unknown().optional(),
+          error: z.unknown().optional(),
+        })
         .parse(raw);
       capture.add(raw);
-      if (event.type === 'error' || event.type === 'turn.failed') errors++;
+      if (event.type === 'turn.completed') modelFinished = true;
+      if (event.type === 'turn.failed') modelFinished = false;
+      if (event.type === 'error' || event.type === 'turn.failed') {
+        errors++;
+        note(event.error);
+        note(event.message);
+      }
+      if (event.type === 'item.started' || event.type === 'item.completed') {
+        const observed = item.parse(event.item);
+        const summary =
+          observed.type === 'mcp_tool_call' &&
+          observed.server === 'agentcore' &&
+          observed.tool === 'agentcore_summary';
+        if (toolKinds.has(observed.type) || observed.type === 'agent_message')
+          modelOutputObserved = true;
+        if (summary) {
+          callAttempted = true;
+          if (event.type === 'item.completed') {
+            callCompleted = true;
+            responseReceived ||=
+              observed.status === 'completed' &&
+              observed.error == null &&
+              validSummary(observed.result);
+            note(observed.error);
+          }
+        }
+        if (observed.type === 'error')
+          note((event.item as { message?: unknown }).message);
+      }
       if (event.type === 'item.completed') {
         const observed = item.parse(event.item);
         if (observed.type === 'error') errors++;
@@ -182,10 +254,19 @@ export async function observeExperiment(lines: AsyncIterable<string | null>) {
           (value) => value.summarySucceeded,
         ),
       };
+  const diagnostics = {
+    reasons: [...reasons],
+    modelFinished,
+    modelOutputObserved,
+    callAttempted,
+    callCompleted,
+    responseReceived,
+    outputInvalid: invalid,
+  };
   try {
-    if (!invalid) return { capture: capture.finish(), tools };
+    if (!invalid) return { capture: capture.finish(), tools, diagnostics };
   } catch {
     /* Missing terminal events leave usage unavailable. */
   }
-  return { capture: null, tools };
+  return { capture: null, tools, diagnostics };
 }

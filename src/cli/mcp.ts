@@ -11,6 +11,7 @@ import { openStore } from '../storage/sqlite.js';
 import { boundedLines } from './lines.js';
 import type { ProjectOptions } from './observability.js';
 import { summaryToolName } from '../installation/session-instructions.js';
+import { smokeTrace } from './mcp-smoke-trace.js';
 
 const versions = new Set([
   '2024-11-05',
@@ -86,11 +87,15 @@ async function summary(project: Project) {
 export async function serveMcp(
   input: Readable,
   send: (line: string) => void,
-  options: ProjectOptions,
+  options: ProjectOptions & { experimentSmoke?: boolean },
   version: string,
 ) {
   const project = projectFor(options.project, options.dataDir);
   const canonicalRoot = realpathSync.native(project.root);
+  const trace = options.experimentSmoke
+    ? smokeTrace(project, canonicalRoot)
+    : undefined;
+  trace?.('started');
   let negotiated = false;
   const reply = (id: string | number | null, payload: object) =>
     send(JSON.stringify({ jsonrpc: '2.0', id, ...payload }) + '\n');
@@ -139,7 +144,10 @@ export async function serveMcp(
       reply(id, { error: { code: -32002, message: 'Initialize first' } });
     } else if (method === 'tools/list') {
       reply(id, { result: { tools: [tool] } });
+      trace?.('listed');
     } else if (method === 'tools/call') {
+      if (z.object({ name: z.literal(tool.name) }).safeParse(params).success)
+        trace?.('attempted');
       const args = z
         .object({
           name: z.literal(tool.name),
@@ -189,7 +197,9 @@ export async function serveMcp(
             ],
           },
         });
+        continue;
       }
+      trace?.('replied');
     } else {
       reply(id, { error: { code: -32601, message: 'Method unavailable' } });
     }

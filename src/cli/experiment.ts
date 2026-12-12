@@ -15,11 +15,16 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
+  diagnosticText,
+  isModelIdentifier,
+} from '../adapters/codex-diagnostics.js';
+import {
   ExperimentError,
   unavailableStrategy,
   verification,
 } from '../evaluation/experiment.js';
 import type { Experiment } from '../evaluation/experiment.js';
+import type { ExperimentDiagnostics } from '../evaluation/experiment.js';
 import { sha256 } from '../evaluation/manifest.js';
 import { readLocalFile } from '../installation/files.js';
 import { readExperiment, writeExperiment } from '../storage/experiments.js';
@@ -27,10 +32,13 @@ import { privateDataRoot } from '../storage/project.js';
 import type { Project } from '../storage/project.js';
 import {
   codexDiagnostics,
+  codexModels,
   isolatedArguments,
   launchExperiment,
   probeSandbox,
+  requireAvailableModel,
 } from './experiment-runtime.js';
+import { readSmokeTrace } from './mcp-smoke-trace.js';
 
 const verifier = fileURLToPath(
   new URL('../../scripts/check-native-pilot.mjs', import.meta.url),
@@ -264,6 +272,10 @@ export async function runExperiment(
   version: string,
   runtimeEntry: string,
 ) {
+  if (!isModelIdentifier(spec.model))
+    throw new ExperimentError(
+      'Use a real model identifier from agentcore experiment models.',
+    );
   const locked = suite();
   if (!locked.taskIds.includes(spec.task))
     throw new ExperimentError('Select a task from the pinned native suite.');
@@ -295,6 +307,7 @@ export async function runExperiment(
     throw new ExperimentError(
       'The Codex CLI must already be signed in with ChatGPT.',
     );
+  requireAvailableModel(spec.model, codexModels(codex.binary));
   const workspace = workspaceFor(project, record.id, true);
   const prepared = prepareOutput.parse(
     runVerifier(['--prepare', spec.task, workspace]),
@@ -334,6 +347,7 @@ export async function runExperiment(
 
   let failure = 'sandbox-preflight-failed';
   let stop: (() => void) | undefined;
+  let settled: Promise<unknown> | undefined;
   let started = performance.now();
   let next: Experiment;
   try {
@@ -344,7 +358,7 @@ export async function runExperiment(
             '-c',
             `mcp_servers.agentcore.command=${JSON.stringify(process.execPath)}`,
             '-c',
-            `mcp_servers.agentcore.args=${JSON.stringify([runtimeEntry, 'mcp', '--project', workspace, '--data-dir', project.dataRoot])}`,
+            `mcp_servers.agentcore.args=${JSON.stringify([runtimeEntry, 'mcp', '--project', workspace, '--data-dir', project.dataRoot, '--experiment-smoke'])}`,
             '-c',
             'mcp_servers.agentcore.default_tools_approval_mode="approve"',
           ]
@@ -363,10 +377,15 @@ export async function runExperiment(
     const running = { ...record, childPid: launch.pid ?? null };
     // Attach a handler before persisting the process ID so a broken stream cannot go unhandled.
     const evidence = launch.evidence.catch(() => null);
+    settled = evidence;
     await writeExperiment(project, running, record);
     record = running;
     const observed = await evidence;
     if (!observed) throw new ExperimentError('Output stream failed.');
+    const diagnostics = summarizeDiagnostics(
+      observed,
+      spec.purpose === 'mcp-smoke' ? readSmokeTrace(workspace) : undefined,
+    );
     const errors = [];
     let finalDigest = null;
     try {
@@ -380,14 +399,22 @@ export async function runExperiment(
       errors.push('candidate-invalid');
     }
     if (observed.timedOut) errors.push('timeout');
-    if (!observed.capture) errors.push('usage-unavailable');
-    if (observed.exitCode !== 0) errors.push('codex-exit');
+    const usage = observed.capture?.snapshot;
+    const reportedUsage =
+      usage &&
+      Object.entries(usage.values).some(
+        ([kind, value]) => kind.endsWith('_tokens') && value != null,
+      )
+        ? usage
+        : null;
+    if (!reportedUsage) errors.push('usage-unavailable');
+    if (observed.process.termination === 'spawn-error')
+      errors.push('codex-spawn-failed');
+    else if (observed.exitCode !== 0) errors.push('codex-exit');
+    if (observed.diagnostics.outputInvalid) errors.push('codex-output-invalid');
     if (observed.capture?.outcome === 'failed') errors.push('turn-failed');
-    if (
-      spec.purpose === 'mcp-smoke' &&
-      !observed.tools?.agentcoreSummarySucceeded
-    )
-      errors.push('mcp-use-not-observed');
+    if (spec.purpose === 'mcp-smoke' && diagnostics.mcp?.assessment !== 'used')
+      errors.push(`mcp-${diagnostics.mcp?.assessment ?? 'unknown'}`);
     if (spec.purpose === 'mcp-smoke' && finalDigest !== record.initialDigest)
       errors.push('smoke-modified-candidate');
     next = {
@@ -397,26 +424,51 @@ export async function runExperiment(
           ? 'interrupted'
           : 'finished',
       exitCode: observed.exitCode,
-      outcome: observed.capture?.outcome ?? null,
+      outcome:
+        observed.capture?.outcome ??
+        (diagnostics.modelFinished === false ? 'failed' : null),
       elapsedMs: Math.round(performance.now() - started),
       finalDigest,
-      usage:
-        observed.capture?.outcome === 'completed'
-          ? observed.capture.snapshot
-          : null,
+      usage: reportedUsage,
       tools: observed.tools,
       errors,
+      diagnostics,
     };
   } catch {
     stop?.();
+    await settled;
     next = {
       ...record,
       state: 'interrupted',
       elapsedMs: Math.round(performance.now() - started),
       errors: [failure],
+      diagnostics: {
+        process: {
+          started: failure === 'sandbox-preflight-failed' ? false : null,
+          termination:
+            failure === 'sandbox-preflight-failed'
+              ? 'preflight'
+              : 'interrupted',
+          signal: null,
+          spawnError: null,
+        },
+        reasons:
+          failure === 'sandbox-preflight-failed'
+            ? [diagnosticText('sandbox')]
+            : [],
+        stderr: { present: false, truncated: false },
+        modelAccepted: null,
+        modelFinished: null,
+        mcp: null,
+      },
     };
   }
-  next = { ...next, finishedAt: new Date().toISOString(), ownerPid: null };
+  next = {
+    ...next,
+    finishedAt: new Date().toISOString(),
+    ownerPid: null,
+    childPid: null,
+  };
   await writeExperiment(project, next, record);
   return next;
 }
@@ -447,11 +499,81 @@ export async function recoverExperiment(project: Project, id: string) {
     ...run,
     state: 'interrupted',
     ownerPid: null,
+    childPid: null,
     finishedAt: new Date().toISOString(),
     errors: ['process-ended-before-evidence'],
   };
   await writeExperiment(project, next, run);
   return next;
+}
+
+export function summarizeDiagnostics(
+  observed: Awaited<ReturnType<typeof launchExperiment>['evidence']>,
+  trace?: ReturnType<typeof readSmokeTrace>,
+): ExperimentDiagnostics {
+  const { diagnostics, process, stderr } = observed;
+  const reasons = [
+    ...new Set([...diagnostics.reasons, ...observed.stderrReasons]),
+  ];
+  const modelAccepted =
+    diagnostics.modelFinished === true || diagnostics.modelOutputObserved
+      ? true
+      : reasons.includes('model-unavailable')
+        ? false
+        : null;
+  let mcp: ExperimentDiagnostics['mcp'] = null;
+  if (trace) {
+    const attempted = trace.attempted || diagnostics.callAttempted;
+    const completed = diagnostics.callCompleted;
+    const received = diagnostics.responseReceived;
+    const startupFailed = reasons.includes('mcp-startup');
+    const toolFailed = reasons.includes('mcp-tool');
+    const discovered = trace.listed;
+    const assessment = received
+      ? 'used'
+      : startupFailed
+        ? 'infrastructure-failure'
+        : completed || toolFailed
+          ? 'tool-failure'
+          : diagnostics.modelFinished === true &&
+              discovered &&
+              !attempted &&
+              !diagnostics.outputInvalid
+            ? 'not-used'
+            : modelAccepted !== true && !discovered
+              ? 'not-reached'
+              : 'unknown';
+    mcp = {
+      serverStarted:
+        trace.started || discovered || trace.attempted || received
+          ? true
+          : startupFailed
+            ? false
+            : null,
+      toolDiscovered: discovered ? true : startupFailed ? false : null,
+      callAttempted: attempted
+        ? true
+        : assessment === 'not-used'
+          ? false
+          : null,
+      callCompleted: completed
+        ? true
+        : attempted && !diagnostics.outputInvalid
+          ? false
+          : null,
+      serverReplied: trace.replied || received ? true : null,
+      responseReceived: received ? true : completed ? false : null,
+      assessment,
+    };
+  }
+  return {
+    process,
+    stderr,
+    reasons: reasons.map(diagnosticText),
+    modelAccepted,
+    modelFinished: diagnostics.modelFinished,
+    mcp,
+  };
 }
 
 export async function verifyExperiment(project: Project, id: string) {

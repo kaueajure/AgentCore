@@ -1,5 +1,10 @@
 # Progress
 
+## Codex experiment failure diagnostics
+
+- Read the two latest MCP smoke records (`9e44814c` and `23900765`) without rewriting them. Both used the literal `MODEL_ID`, exited 1, recorded a failed turn and observed no MCP call or token usage. Those historical records contain no provider failure text or MCP startup evidence.
+- New attempts reject placeholders before launch and check model IDs against the selectable Codex catalog. Runtime diagnostics preserve the process exit and termination details, classify bounded stderr and JSONL errors into fixed messages, record MCP lifecycle evidence, and clear the child PID after exit. Partial reported token metrics survive failed turns. Missing metrics remain unavailable. No model calls or experiment reruns were used for this change.
+
 ## Experimental Codex runner
 
 - Added `experiment preflight`, `run`, `workspace`, `verify`, `recover`, `show`, `list` and `compare`. Each attempt has a separate workspace and a project-scoped SQLite record. Tool counts and provider usage use the existing Codex adapter, and the bundled native verifier supplies the independent verdict after candidate review. The local dashboard shows attempt history and comparison availability.
