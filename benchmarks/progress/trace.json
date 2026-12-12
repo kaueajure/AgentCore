@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "events": [
+    { "id": "start", "type": "session.start" },
+    { "id": "build", "type": "tool.result", "toolUseId": "tool-progress", "exitCode": 0, "output": "[progress] prepare\r\n[progress] compile\r\n[progress] compile\r\n[progress] compile\r\n[progress] compile\r\n[progress] compile\r\n[progress] compile\r\n[progress] bundle\r\n[progress] bundle\r\n[progress] bundle\r\n[progress] bundle\r\n[progress] finalize\r\n" },
+    { "id": "warnings", "type": "tool.result", "toolUseId": "tool-warnings", "exitCode": 0, "output": "[progress] compile\n[progress] compile\nWarning src/report.ts:17\n[progress] compile\n" },
+    { "id": "failure", "type": "tool.result", "toolUseId": "tool-failure", "exitCode": 1, "output": "[progress] compile\n[progress] compile\n[progress] compile\n[progress] compile\n[progress] compile\n" },
+    { "id": "inspection", "type": "tool.result", "toolUseId": "tool-json", "exitCode": 0, "output": "{\"testsPassed\":true,\"total\":8}\n" },
+    { "id": "ansi", "type": "tool.result", "toolUseId": "tool-ansi", "exitCode": 0, "output": "\u001b[32m[progress] compile\u001b[0m\n[progress] compile\n" },
+    { "id": "short", "type": "tool.result", "toolUseId": "tool-short", "exitCode": 0, "output": "[progress] compile\n[progress] compile" },
+    { "id": "end", "type": "session.end" }
+  ]
+}

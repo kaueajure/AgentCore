@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "local-output-replay",
+  "configuration": { "agent": null, "model": null, "cache": "unknown" },
+  "strategies": [
+    { "id": "identity", "version": "1", "mode": "identity" },
+    { "id": "recorded-reference", "version": "fixture-1", "mode": "recorded" },
+    { "id": "agentcore", "version": null, "mode": "unavailable" },
+    { "id": "rtk", "version": null, "mode": "unavailable" },
+    { "id": "context-mode", "version": null, "mode": "unavailable" }
+  ],
+  "tasks": [
+    {
+      "id": "summarize-sample-items",
+      "repository": "agentcore/synthetic-fixture",
+      "initialCommit": null,
+      "checks": [
+        { "id": "summary", "kind": "acceptance", "expected": { "items": ["alpha", "beta", "gamma"], "count": 3 } },
+        { "id": "settings", "kind": "regression", "expected": { "sortOrder": "ascending", "schemaVersion": 1 } }
+      ],
+      "requiredOutput": ["ERROR samples/check.js:14", "Expected 3 entries", "{\"schema\":1,\"count\":3}", "Build complete"]
+    }
+  ],
+  "trials": [
+    {
+      "task": "summarize-sample-items",
+      "repetition": 1,
+      "input": { "path": "trace.json", "sha256": "3a46c5bfbbfcbf788f35cd21d5597e7732750426758432a3f3ce7a1f91c24a23" },
+      "arms": [
+        {
+          "strategy": "identity",
+          "attempts": [{ "artifacts": {
+            "summary": { "path": "result.json", "sha256": "25a50587586ea4279fca82bdbf70f0ad2291b34909abb990980dd5f31191d408" },
+            "settings": { "path": "settings.json", "sha256": "9fc7977ee2bfe67cab402add156fcff8f1691f44eaf68daf3a501d8eac9ef050" }
+          }}]
+        },
+        {
+          "strategy": "recorded-reference",
+          "output": { "path": "reference-output.json", "sha256": "edf05faf911b3f6a72afbd230dda2d2ec590fd99b99ca902128b91f0ef6af821" },
+          "attempts": [{ "artifacts": {
+            "summary": { "path": "result.json", "sha256": "25a50587586ea4279fca82bdbf70f0ad2291b34909abb990980dd5f31191d408" },
+            "settings": { "path": "settings.json", "sha256": "9fc7977ee2bfe67cab402add156fcff8f1691f44eaf68daf3a501d8eac9ef050" }
+          }}]
+        }
+      ]
+    }
+  ]
+}

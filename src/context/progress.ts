@@ -1,0 +1,118 @@
+import { Buffer } from 'node:buffer';
+import { performance } from 'node:perf_hooks';
+
+export const progressStrategy = 'progress-v1';
+export const maxOriginalBytes = 64 * 1024;
+
+export type RecoveryPolicy = 'off' | 'required' | 'unavailable';
+
+export type TransformationReason =
+  | 'disabled'
+  | 'unverified-success'
+  | 'size-limit'
+  | 'unsupported-format'
+  | 'insufficient-reduction'
+  | 'recovery-unavailable'
+  | 'transform-error'
+  | 'adjacent-duplicates';
+
+export interface FilterResult {
+  output: string;
+  decision: 'pass-through' | 'filtered';
+  reason: TransformationReason;
+  classification: 'progress-v1' | 'unclassified';
+  originalBytes: number;
+  outputBytes: number;
+  elapsedMs: number;
+}
+
+const progressLines = new Set([
+  '[progress] prepare',
+  '[progress] compile',
+  '[progress] bundle',
+  '[progress] finalize',
+]);
+
+/** Accept only whole results made of the fixed progress alphabet and a uniform line ending. */
+function parseProgress(
+  output: string,
+): { lines: string[]; separator: string; tail: string } | undefined {
+  const separator = output.includes('\r\n') ? '\r\n' : '\n';
+  const lines = output.split(separator);
+  const tail = lines.at(-1) === '' ? separator : '';
+  if (tail) lines.pop();
+  if (lines.length === 0 || lines.some((line) => !progressLines.has(line)))
+    return undefined;
+  return { lines, separator, tail };
+}
+
+export function isApprovedOriginal(input: string): boolean {
+  return (
+    Buffer.byteLength(input, 'utf8') <= maxOriginalBytes &&
+    parseProgress(input) !== undefined
+  );
+}
+
+function collapse(lines: string[]): string[] {
+  const result: string[] = [];
+  let from = 0;
+  while (from < lines.length) {
+    const line = lines[from]!;
+    let end = from + 1;
+    while (lines[end] === line) end++;
+    const count = end - from;
+    result.push(count > 1 ? `${line} (repeated ${count} times)` : line);
+    from = end;
+  }
+  return result;
+}
+
+/** Deterministically summarize adjacent duplicates in an explicitly approved offline result. */
+export function filterProgress(
+  input: string,
+  exitCode: number | null,
+  enabled: boolean,
+  recovery: RecoveryPolicy,
+): FilterResult {
+  const started = performance.now();
+  const originalBytes = Buffer.byteLength(input, 'utf8');
+  const unchanged = (
+    reason: TransformationReason,
+    classification: FilterResult['classification'] = 'unclassified',
+  ): FilterResult => ({
+    output: input,
+    decision: 'pass-through',
+    reason,
+    classification,
+    originalBytes,
+    outputBytes: originalBytes,
+    elapsedMs: performance.now() - started,
+  });
+  if (!enabled) return unchanged('disabled');
+  if (exitCode !== 0) return unchanged('unverified-success');
+  if (originalBytes > maxOriginalBytes) return unchanged('size-limit');
+
+  try {
+    const format = parseProgress(input);
+    if (!format) return unchanged('unsupported-format');
+    const output = collapse(format.lines).join(format.separator) + format.tail;
+    const outputBytes = Buffer.byteLength(output, 'utf8');
+    const reduction = originalBytes - outputBytes;
+    if (reduction < 24 || reduction < originalBytes / 10) {
+      return unchanged('insufficient-reduction', 'progress-v1');
+    }
+    if (recovery === 'unavailable')
+      return unchanged('recovery-unavailable', 'progress-v1');
+    return {
+      output,
+      decision: 'filtered',
+      reason: 'adjacent-duplicates',
+      classification: 'progress-v1',
+      originalBytes,
+      outputBytes,
+      elapsedMs: performance.now() - started,
+    };
+  } catch {
+    return unchanged('transform-error');
+  }
+}

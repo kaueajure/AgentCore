@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "events": [
+    { "id": "start", "type": "session.start" },
+    { "id": "build", "type": "tool.result", "toolUseId": "tool-build", "exitCode": 0, "output": "Compiling café (5 occurrences)\r\nBuild complete\r\n" },
+    { "id": "inspect", "type": "tool.result", "toolUseId": "tool-inspect", "exitCode": 0, "output": "{\"schema\":1,\"count\":3}\n" },
+    { "id": "test", "type": "tool.result", "toolUseId": "tool-test", "exitCode": 1, "output": "\u001b[31mERROR samples/check.js:14\u001b[0m\nExpected 3 entries\n" },
+    { "id": "lint", "type": "tool.result", "toolUseId": "tool-lint", "exitCode": 0, "output": "OK\n" },
+    { "id": "end", "type": "session.end" }
+  ]
+}

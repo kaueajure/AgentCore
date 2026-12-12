@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "mode": "native-live-baseline-pilot",
+  "date": "2026-12-12",
+  "os": "Windows",
+  "node": "24.22.1",
+  "agent": "codex-cli 0.177.1",
+  "requestedModel": "gpt-6.2-sol",
+  "nativeSuiteSha256": "60ecee890379678ec128cbe87407957e86f161461b6496c4ba1c8c146be61aab",
+  "usageScope": "included ChatGPT allowance only",
+  "billedCost": null,
+  "verifiedCompletions": 0,
+  "attempts": 2,
+  "smoke": {
+    "outcome": "completed",
+    "elapsedMs": 8295,
+    "commands": 2,
+    "inputTokens": 51185,
+    "cachedInputTokens": 45184,
+    "outputTokens": 107,
+    "reasoningOutputTokens": 0
+  },
+  "results": [
+    {
+      "taskId": "sqlite-rollback",
+      "agentExitCode": 0,
+      "elapsedMs": 13892,
+      "candidateSha256": "2f1c707c0fed86997ecd3c0628d21bb12622ad83fff2b40ac09e44f39087327f",
+      "candidateChanged": false,
+      "acceptancePassed": false,
+      "regressionPassed": true,
+      "usage": null,
+      "capture": "unavailable"
+    },
+    {
+      "taskId": "tool-deliveries",
+      "agentExitCode": 0,
+      "elapsedMs": 12190,
+      "candidateSha256": "8075568bdda58b6970ea77a97e62802163adb92345e7e5a26107c4da87fc709b",
+      "candidateChanged": false,
+      "acceptancePassed": false,
+      "regressionPassed": true,
+      "capture": "verified-in-local-sqlite-report",
+      "usage": {
+        "commands": 2,
+        "inputTokens": 51466,
+        "cachedInputTokens": 45440,
+        "outputTokens": 192,
+        "reasoningOutputTokens": 0
+      }
+    }
+  ]
+}

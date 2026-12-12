@@ -1,0 +1,2 @@
+benchmarks/**/*.json text eol=lf
+benchmarks/native/*.mjs text eol=lf

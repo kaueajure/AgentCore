@@ -1,0 +1,169 @@
+import type { Readable } from 'node:stream';
+import { z } from 'zod';
+import { benchmarkReport } from '../evaluation/report.js';
+import { getBenchmark, listBenchmarks } from '../storage/benchmarks.js';
+import { projectFor } from '../storage/project.js';
+import type { Project } from '../storage/project.js';
+import { readSessionReports } from '../storage/session-report.js';
+import { openStore } from '../storage/sqlite.js';
+import { boundedLines } from './lines.js';
+import type { ProjectOptions } from './observability.js';
+import {
+  sessionInstruction,
+  summaryToolName,
+} from '../installation/session-instructions.js';
+
+const versions = new Set([
+  '2024-11-05',
+  '2025-03-26',
+  '2025-06-18',
+  '2025-11-25',
+]);
+const tool = {
+  name: summaryToolName,
+  description:
+    'Read anonymous efficiency metrics for the configured local project. Replay savings are bytes. Imported tokens describe consumption; unavailable savings remain null.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+};
+const envelope = z.object({
+  jsonrpc: z.literal('2.0'),
+  method: z.string(),
+  id: z.union([z.string(), z.number().int()]).optional(),
+  params: z.unknown().optional(),
+});
+
+async function summary(project: Project) {
+  const db = await openStore(project, 'read');
+  try {
+    const recent = db
+      ? readSessionReports(db, undefined, 8, 'claude-code.headless')
+      : [];
+    const latest = db ? listBenchmarks(db, 1, 0)[0] : undefined;
+    const benchmark = db && latest ? getBenchmark(db, latest.id) : undefined;
+    const comparisons = benchmark ? benchmarkReport(benchmark).comparisons : [];
+    const comparison = comparisons.find(
+      (item) => item.strategy === 'agentcore' && item.outputByteDelta !== null,
+    );
+    return {
+      replay: comparison
+        ? {
+            mode: 'offline-replay',
+            outputByteDelta: comparison.outputByteDelta,
+            pairedRepetitions: comparison.pairedRepetitions,
+          }
+        : null,
+      tokenSavings: null,
+      billedCostSavings: null,
+      recentSessions: recent.map((session) => ({
+        platform:
+          session.platform === 'codex' || session.platform === 'claude-code'
+            ? session.platform
+            : 'other',
+        metrics: Object.fromEntries(
+          session.usage
+            .filter((item) => item.kind.endsWith('_tokens'))
+            .map((item) => [
+              item.kind,
+              item.status === 'available' ? item.value : null,
+            ]),
+        ),
+      })),
+    };
+  } finally {
+    db?.close();
+  }
+}
+
+/** Stdio MCP transport. Only the summary tool has access to project data. */
+export async function serveMcp(
+  input: Readable,
+  send: (line: string) => void,
+  options: ProjectOptions,
+  version: string,
+) {
+  const project = projectFor(options.project, options.dataDir);
+  let negotiated = false;
+  const reply = (id: string | number | null, payload: object) =>
+    send(JSON.stringify({ jsonrpc: '2.0', id, ...payload }) + '\n');
+
+  for await (const line of boundedLines(input)) {
+    if (line !== null && !line.trim()) continue;
+    let raw: unknown;
+    try {
+      if (line === null) throw new Error('Message too large');
+      raw = JSON.parse(line);
+    } catch {
+      reply(null, {
+        error: { code: -32700, message: 'Invalid JSON or oversized message' },
+      });
+      continue;
+    }
+    const request = envelope.safeParse(raw);
+    if (!request.success) {
+      reply(null, { error: { code: -32600, message: 'Invalid request' } });
+      continue;
+    }
+    const { id, method, params } = request.data;
+    if (id === undefined) continue;
+    if (method === 'initialize') {
+      const parsed = z
+        .object({ protocolVersion: z.string() })
+        .safeParse(params);
+      if (!parsed.success || negotiated) {
+        reply(id, {
+          error: { code: -32602, message: 'Invalid initialization' },
+        });
+        continue;
+      }
+      negotiated = true;
+      const requested = parsed.data.protocolVersion;
+      reply(id, {
+        result: {
+          protocolVersion: versions.has(requested) ? requested : '2025-11-25',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'agentcore', version },
+          instructions: sessionInstruction,
+        },
+      });
+    } else if (method === 'ping') {
+      reply(id, { result: {} });
+    } else if (!negotiated) {
+      reply(id, { error: { code: -32002, message: 'Initialize first' } });
+    } else if (method === 'tools/list') {
+      reply(id, { result: { tools: [tool] } });
+    } else if (method === 'tools/call') {
+      const args = z
+        .object({
+          name: z.literal(tool.name),
+          arguments: z.strictObject({}).optional(),
+        })
+        .safeParse(params);
+      if (!args.success) {
+        reply(id, {
+          error: { code: -32602, message: 'Unknown tool or invalid arguments' },
+        });
+        continue;
+      }
+      try {
+        const data = await summary(project);
+        reply(id, {
+          result: { content: [{ type: 'text', text: JSON.stringify(data) }] },
+        });
+      } catch {
+        reply(id, {
+          result: {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: 'The local project storage is unavailable.',
+              },
+            ],
+          },
+        });
+      }
+    } else {
+      reply(id, { error: { code: -32601, message: 'Method unavailable' } });
+    }
+  }
+}

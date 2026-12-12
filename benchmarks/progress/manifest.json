@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "offline-progress-filter",
+  "configuration": { "agent": null, "model": null, "cache": "unknown" },
+  "strategies": [
+    { "id": "identity", "version": "1", "mode": "identity" },
+    { "id": "agentcore", "version": "progress-v1", "mode": "progress" }
+  ],
+  "tasks": [
+    {
+      "id": "preserve-build-diagnostics",
+      "repository": "agentcore/synthetic-fixture",
+      "initialCommit": null,
+      "checks": [
+        { "id": "report", "kind": "acceptance", "expected": { "reports": 3, "valid": true } },
+        { "id": "settings", "kind": "regression", "expected": { "verifyDiagnostics": true, "schemaVersion": 1 } }
+      ],
+      "requiredOutput": ["Warning src/report.ts:17", "{\"testsPassed\":true,\"total\":8}", "[progress] finalize"]
+    }
+  ],
+  "trials": [
+    {
+      "task": "preserve-build-diagnostics",
+      "repetition": 1,
+      "input": { "path": "trace.json", "sha256": "f4f8e692d3b117e9a63fe6027b4776285df5bfcfd49a5c871b8d2d6c13e9879c" },
+      "arms": [
+        {
+          "strategy": "identity",
+          "attempts": [{ "artifacts": {
+            "report": { "path": "result.json", "sha256": "35b02eeb73df00ab8f83c657ae438372840c466c48c79677e4eba8963f151b5a" },
+            "settings": { "path": "settings.json", "sha256": "14a685121e6461e722d7daefa928f4e6bffaba4c57ab80039de280dd12bda0b8" }
+          }}]
+        },
+        {
+          "strategy": "agentcore",
+          "progressTools": ["tool-progress", "tool-warnings", "tool-failure", "tool-json", "tool-ansi", "tool-short"],
+          "attempts": [{ "artifacts": {
+            "report": { "path": "result.json", "sha256": "35b02eeb73df00ab8f83c657ae438372840c466c48c79677e4eba8963f151b5a" },
+            "settings": { "path": "settings.json", "sha256": "14a685121e6461e722d7daefa928f4e6bffaba4c57ab80039de280dd12bda0b8" }
+          }}]
+        }
+      ]
+    }
+  ]
+}

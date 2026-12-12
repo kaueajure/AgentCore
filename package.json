@@ -1,0 +1,48 @@
+{
+  "name": "agentcore-toolkit",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Local toolkit for measuring coding-agent efficiency.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": "^24.15.0"
+  },
+  "bin": {
+    "agentcore": "dist/cli/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format:check": "prettier --check src tests scripts benchmarks/native/*.mjs package.json tsconfig*.json *.mjs README.md .github/workflows/ci.yml",
+    "test": "vitest run",
+    "test:native": "node scripts/check-native-pilot.mjs",
+    "test:package": "node scripts/check-package.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "commander": "15.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}

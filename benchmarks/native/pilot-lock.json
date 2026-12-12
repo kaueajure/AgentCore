@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "suiteSha256": "60ecee890379678ec128cbe87407957e86f161461b6496c4ba1c8c146be61aab",
+  "taskIds": ["sqlite-rollback", "tool-deliveries"]
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "purpose": "live-pilot-readiness",
+  "dataset": {
+    "id": "princeton-nlp/SWE-bench_Verified",
+    "revision": "c104f840cc67f8b6eec6f759ebc8b2693d585d4a",
+    "split": "test",
+    "harnessRepository": "SWE-bench/SWE-bench",
+    "harnessRevision": "02e7a74ffd0b707aab73d203fe87bdc7c76afc8e",
+    "criteriaDigestEncoding": "SHA-256 of UTF-8 JSON.stringify([FAIL_TO_PASS, PASS_TO_PASS]) after decoding both fields as arrays"
+  },
+  "tasks": [
+    {
+      "id": "astropy__astropy-12907",
+      "repository": "astropy/astropy",
+      "baseCommit": "d16bfe05a744909de4b27f5875fe0d4ed41ce607",
+      "environmentCommit": "298ccb478e6bf092953bca67a3d29dc6c35f6752",
+      "focus": "Separability of nested compound models",
+      "failToPassCount": 2,
+      "passToPassCount": 13,
+      "criteriaSha256": "3099e37c45fa76f3c7e804aa02bf8c6c17c4095346181b78585dd04b73920aeb"
+    },
+    {
+      "id": "django__django-13212",
+      "repository": "django/django",
+      "baseCommit": "f4e93919e4608cfc50849a1f764fd856e0917401",
+      "environmentCommit": "65dfb06a1ab56c238cc80f5e1c31f61210c4577d",
+      "focus": "Inclusion of the provided value in validation errors",
+      "failToPassCount": 5,
+      "passToPassCount": 2,
+      "criteriaSha256": "987162d51e095529269b06363f833dfa32e7b58944b1ebdc618b2eff257811c8"
+    }
+  ]
+}

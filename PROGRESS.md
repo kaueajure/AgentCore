@@ -1,0 +1,101 @@
+# Progress
+
+## Session startup instructions
+
+AgentCore 0.3.1 installs a user-level Codex instruction and a Cursor local user plugin with an always-applied rule. It also installs the Cursor rule in the configured project. The instruction requests one read-only summary per new session.
+
+- Clean install, typecheck, lint, formatting, build, 64 tests, native calibration and the installed-package smoke check passed on Windows.
+- Upgraded the Desktop npm installation. Codex's prompt diagnostic showed the instruction outside the AgentCore project. Cursor CLI listed the project tool after its approval, and the installed MCP server returned the saved replay summary. The Cursor CLI MCP diagnostic did not discover the user plugin outside the project. Global discovery in the Cursor editor remains unverified. Repeating setup preserved both registrations and their instructions. These checks used no model calls.
+- Archive `artifacts/agentcore-toolkit-0.3.1.tgz`, SHA-256 `8068470fdc459ab7dbd558ff23a554ca2261c98a9be7c61383f610e6d150867a`.
+
+## Automatic Windows setup
+
+AgentCore 0.3.0 adds a Windows bootstrap installer, discovery and registration for supported local agents, a project-scoped read-only MCP summary tool, and a Codex launcher that imports usage automatically.
+
+- Typecheck, lint, formatting, build, all 63 tests, native verifier calibration and the installed-package smoke check passed on Windows.
+- Upgraded the existing Desktop npm installation to 0.3.0 and registered AgentCore for local Codex and the AgentCore project in Cursor. Both registered commands passed MCP initialization and returned the saved replay summary. Repeating setup reported both registrations already installed. Claude Code was absent from PATH. Setup and verification used no model calls.
+- The local archive is `artifacts/agentcore-toolkit-0.3.0.tgz`, SHA-256 `988c6a999ae3bc684a28add49e5374c51f647fe02a2d83cc584a0e86a4c6ae9c`. See the [setup and removal commands](docs/setup.md).
+
+## Local visual dashboard
+
+AgentCore 0.2.0 adds a Portuguese browser interface for saved replay comparisons and imported session use. It reads the existing project SQLite database on loopback and keeps fixture byte measurements separate from unavailable token and cost savings. The [dashboard guide](docs/dashboard.md) describes the local command.
+
+- On Windows, the clean install, build, typecheck, lint, formatting, 60 tests, native verifier calibration and installed CLI smoke check passed. Edge rendered desktop and mobile views. At a 390-pixel viewport the page fit without horizontal overflow, and the savings link, sessions navigation and session details worked.
+- The local tarball is `artifacts/agentcore-toolkit-0.2.0.tgz`, SHA-256 `5964b83abb48add3d88ecd7bdfbdf3452a320b873a483228982a3135afeab160`. Browser verification was performed on Windows.
+
+## Native Codex pilot and release candidate
+
+Completed the native verifier calibration, bounded Codex JSONL import, a live Codex instrumentation turn and two baseline attempts on 2026-12-12. User authorization covered the included ChatGPT allowance with automatic reload disabled and no purchased credits. The preflight saw an active included window and no available purchased credits.
+
+- Both synthetic task references passed and both starting states failed their acceptance checks. The live baseline completed zero of two tasks by the independent acceptance criteria. The tool-delivery attempt was imported and checked in SQLite. Rollback attempt usage was unavailable. A native sandbox write probe succeeded. See the [baseline evidence](benchmarks/native/baseline-evidence.json).
+- Official Codex hook outputs leave live replacement of existing tool output unavailable for this strategy. Replay remains the validated filtering path. Live efficiency and billed cost are unavailable.
+- Typecheck, lint, formatting, build, 58 tests, native verifier calibration and installed-package checks passed on Windows. The public npm package/version advisory lookup found no matching advisory. The tarball and its checksum are in the [release candidate record](docs/release-candidate.md). macOS and Linux hosted checks and publication remain pending.
+
+## Phase 6 — Live benchmark preflight
+
+Prepared on 2026-12-12. The [pilot candidate list](benchmarks/live/pilot-candidates.json) pins two SWE-bench Verified tasks from Astropy and Django, the dataset revision, the verification harness and the verifier criteria digests. Both candidate records and their criteria were checked against the public dataset. The [live benchmark protocol](docs/live-benchmark.md) defines the environment, instrumentation, spending and comparison gates.
+
+- All 55 tests passed locally on Windows with Node 24.22.1. An isolated replay preflight confirmed the filter's 529-to-410-byte result, the identical verified verdicts, exact retrieval of the stored report and unavailable cost in both arms.
+- Claude Code and Docker were unavailable on PATH. Live setup, verifier calibration, the output replacement contract and an explicitly approved charge ceiling remain pending. No model calls were made.
+- The maintainer confirmed native execution without Claude Code or Docker. Verified local Codex CLI 0.177.1, JSONL and ephemeral launch options, and generated the App Server usage schema offline. The 55 native tests passed again. The [native path](docs/live-benchmark.md#native-windows-path) describes the revised pilot prerequisites. No live Codex session was started.
+
+## Phase 5 — Project installation
+
+Implemented on 2026-12-12. `init`, `status`, `doctor` and `uninstall` manage passive, project-local Claude Code hooks. A project lock serializes writes, and a private journal records ownership and fingerprints before changes. Backup bytes are limited to structurally empty settings. `prune` applies the retention periods and `purge --yes` deletes project data and its backup separately from uninstall.
+
+- Typecheck, lint, formatting and build passed on Windows. All 55 tests and the installed-package check passed on Node 24.15.0 and 24.22.1. The package check exercised concurrent initialization, hook delivery, exact restoration of an eligible settings file, benchmark and artifact operations, uninstall and confirmed purge.
+- Integration tests checked read-only diagnostics, protected third-party settings, invalid JSON, permissions, redirects, interrupted operations, local hook disablement and logical data retention. Hosted CI and a real Claude Code session remain pending. The scope and manual stale-lock recovery are described in the [installation guide](docs/installation.md).
+- Phase 6 depends on an approved budget, a supported agent and a pinned test set.
+
+## Phase 4 — Context filtering
+
+Implemented on 2026-12-12. The optional offline progress filter summarizes only adjacent duplicates in an explicitly approved progress format and records its decisions in SQLite. The SQLite version 3 migration preserves earlier benchmark data. Original retention and recovery are separately opt-in, project-scoped and bounded by size and expiration.
+
+- The filter fixture reduced total output from 529 to 410 bytes. Its eligible result went from 237 to 118 bytes. Five other tool results passed through intact, and the acceptance and regression verdicts stayed the same. This measures fixture output.
+- A local Windows Node 24.22.1 probe measured 500 warmed calls per input. The 237-byte result took about 0.010 ms median and 0.021 ms p95 inside the filter. A 62,700-byte synthetic result took about 1.58 ms median and 2.65 ms p95. These measurements exclude SQLite and hook overhead.
+- Typecheck, lint, formatting and build passed on Windows. All 47 tests and the installed tarball smoke check passed with Node 24.15.0 and 24.22.1. Tests covered default pass-through, protected content, exact recovery, project scope, expiration, schema migration and rollback on a retention failure.
+- Claude Code was unavailable on PATH. The real `PostToolUse` output-replacement gate and compatible Claude version remain pending. The hook handler remains passive.
+- See the [filter guide](docs/context-filtering.md). Phase 5 starts with the reversible project-local installer and diagnostics.
+
+## Phase 3 — Offline evaluation lab
+
+Implemented on 2026-12-12. `benchmark run` validates pinned trace and artifact fixtures, checks task acceptance and regressions, compares matching repetitions and stores the run in SQLite. `benchmark show` retrieves the run and its versioned JSON report. The version 2 migration preserves existing observations.
+
+- Both available strategies passed the same sample repetition. Identity produced 181 bytes and the hand-authored recorded reference produced 129 bytes. Costs and the AgentCore, RTK and Context Mode arms remain unavailable in that sample. The result measures replay output only.
+- Integrated checks cover stable replay evidence, saved report equivalence, failed and retried attempts, missing and incompatible costs, explicit session bindings, schema migration, checksum integrity, path containment and raw-output exclusion.
+- Typecheck, lint, formatting and build passed on Windows. All 32 tests and the installed tarball smoke check passed on Node 24.15.0 and 24.22.1. The smoke check ran the sample and retrieved the exact stored report. Hosted CI remains pending.
+- See the [example and methodology](docs/benchmarks.md). Phase 4 starts with conservative filtering against these replay checks and preserves pass-through behavior by default.
+
+## Phase 2 — Passive observation
+
+Implemented on 2026-12-12. The Claude Code hook intake normalizes seven documented event types and persists allowlisted metadata in project-scoped SQLite. The CLI reports sessions, tool outcomes, conflicts, interrupted calls and partial measurements. A separate command imports headless usage snapshots with idempotent writes and explicit replacement.
+
+- On Windows with Node 24.22.1, typecheck, lint, formatting, build and all 24 tests passed. Synthetic tests covered duplicates, out-of-order events, locks and recovery, unavailable metrics, invalid input, project isolation and raw-content exclusion.
+- The 24 tests and packaged smoke check passed on both Node 24.15.0 and 24.22.1 on Windows. The smoke check installed the tarball and used temporary project hook settings, concurrent subprocess delivery and a real SQLite report. This is an offline contract check.
+- Claude Code was unavailable on PATH, so real handler loading, minimum Claude version and live payload shapes remain pending. No model calls were made.
+- See [command and report semantics](docs/passive-observation.md). The next phase is the offline evaluation lab, starting with versioned fixtures and an independent task verifier.
+
+## Phase 1 — Foundation
+
+Approved on 2026-12-11. The package is named `agentcore-toolkit` and exposes the `agentcore` binary. The package is private during development and installable from a local tarball.
+
+- Implemented strict TypeScript ESM, the npm lockfile, CLI help/version and invocation errors, v1 event envelope and metric validators, Apache-2.0 license and a README with local install and verification instructions.
+- Pinned Commander 15.1.0 and Zod 4.6.7 as the only runtime dependencies. TypeScript 6.0.3 satisfies the TypeScript-ESLint peer range. The lockfile has 158 published tarball resolutions with integrity metadata and uses the official npm registry.
+- On Windows x64 with Node 24.22.1 and npm 11.19.1, fresh `npm ci`, typecheck, lint, formatting, build and all 14 tests passed. The npm smoke check built and installed the tarball in a temporary path with spaces and Unicode, ran help/version via the npm shim and imported the ESM contracts.
+- Repeated the full sequence at the minimum Node 24.15.0 on Windows with the same npm version. The official portable Node archive passed its published SHA-256 check. A clean offline `npm ci` used cached tarballs, and both the 14 tests and package smoke passed again.
+- The workflow YAML parsed locally. The six matrix jobs combine Windows, Linux and macOS with Node 24.15.0 and current 24.x. Hosted CI has not run. Linux and macOS remain pending.
+
+The Phase 2 priority is the bounded Claude Code hook intake and SQLite event-to-report path in a disposable project.
+
+## Phase 0 — Research and specification
+
+Research and specifications were completed on 2026-12-11.
+
+- The workspace started with only `.git`, an unborn `master` branch and no configured remote. Host is Windows x64 (10.0.26300), Windows PowerShell 5.1.26100.9818, Node 24.22.1, npm 11.19.1 and Git 2.56.0.windows.3.
+- A temporary Node 24.22.1 probe confirmed SQLite 3.53.4, WAL, a parameterized write, foreign key enforcement, schema version readback, lock timeout, a subsequent successful transaction, Unicode path with spaces and CRLF data. Only the Windows host was tested. The first attempt hit Windows PowerShell's native stdin encoding; using ASCII JavaScript with Unicode escapes preserved the test inputs.
+- Claude Code was not found on PATH. Codex CLI 0.177.1, Cursor 3.33.38 and Cursor Agent CLI 2026.11.13-eacade1 returned versions only. The [integration matrix](docs/integrations.md) distinguishes documentation from runtime validation.
+- Official references and eleven upstream projects were reviewed. No production code or dependencies were added. No settings, credentials or live sessions were used and no paid runs took place.
+- Documentation checks covered nine Markdown files, 16 resolved local links, external URL syntax and Git whitespace checks for all new files.
+- Pending evidence includes the minimum Claude Code version, real sanitized payloads, supported output shapes, hook startup overhead and CI runs on all platforms. Phase 6 requires a budget and authorization.
+
+See the [implementation plan](PLANS.md).
