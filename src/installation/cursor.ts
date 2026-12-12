@@ -12,47 +12,40 @@ import {
 import { parseConfigObject, settingsLimit } from './settings.js';
 import type { RuntimePaths } from './settings.js';
 import type { Project } from '../storage/project.js';
-import { sessionInstruction } from './session-instructions.js';
+import { legacySessionInstruction } from './session-instructions.js';
+import { mcpArgs } from './codex.js';
 
 const rule = Buffer.from(
-  `---\ndescription: Consult AgentCore at session start\nalwaysApply: true\n---\n\n${sessionInstruction}\n`,
+  `---\ndescription: Consult AgentCore at session start\nalwaysApply: true\n---\n\n${legacySessionInstruction}\n`,
 );
 
 function mcpEntry(project: Project, runtime: RuntimePaths) {
   return {
     type: 'stdio',
     command: runtime.node,
-    args: [
-      runtime.entry,
-      'mcp',
-      '--project',
-      project.root,
-      '--data-dir',
-      project.dataRoot,
-    ],
+    args: mcpArgs(project, runtime),
   };
 }
 
-export function configureCursorPlugin(
+export function removeLegacyCursorPlugin(
   project: Project,
   runtime: RuntimePaths,
-  remove = false,
   home = homedir(),
 ) {
   const name = `agentcore-${project.id.slice(0, 16)}` as const;
-  const cursor = configDirectory(home, '.cursor', !remove);
-  const plugins = configDirectory(cursor, 'plugins', !remove);
-  const local = configDirectory(plugins, 'local', !remove);
-  const directory = configDirectory(local, name, !remove);
+  const cursor = configDirectory(home, '.cursor', false);
+  const plugins = configDirectory(cursor, 'plugins', false);
+  const local = configDirectory(plugins, 'local', false);
+  const directory = configDirectory(local, name, false);
   if (!existsSync(directory)) return 'not-installed';
 
   return withSettingsLock(directory, () => {
     const manifestDirectory = configDirectory(
       directory,
       '.cursor-plugin',
-      !remove,
+      false,
     );
-    const rules = configDirectory(directory, 'rules', !remove);
+    const rules = configDirectory(directory, 'rules', false);
     const manifest = Buffer.from(
       JSON.stringify(
         {
@@ -84,22 +77,47 @@ export function configureCursorPlugin(
       }
       return { ...file, previous };
     });
-    if (remove) {
-      for (const file of files) {
-        if (file.previous)
-          replaceLocalFile(file.path, file.previous, null, settingsLimit);
-      }
-      return files.some((file) => file.previous) ? 'removed' : 'not-installed';
+    for (const file of files) {
+      if (file.previous)
+        replaceLocalFile(file.path, file.previous, null, settingsLimit);
     }
-    // Publish the manifest last so Cursor only discovers a complete plugin.
-    for (const file of files.toReversed()) {
-      if (!file.previous)
-        replaceLocalFile(file.path, null, file.expected, settingsLimit);
-    }
-    return files.every((file) => file.previous)
-      ? 'already-installed'
-      : 'installed';
+    return files.some((file) => file.previous) ? 'removed' : 'not-installed';
   });
+}
+
+function cursorSettings(bytes?: Buffer) {
+  let document: Record<string, unknown>;
+  try {
+    document = parseConfigObject(bytes);
+  } catch {
+    throw new InstallError('Expected valid, unambiguous Cursor MCP JSON.');
+  }
+  const raw = Object.hasOwn(document, 'mcpServers') ? document.mcpServers : {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new InstallError('Expected a Cursor mcpServers object.');
+  }
+  return { document, servers: { ...raw } as Record<string, unknown> };
+}
+
+export function hasCursorRegistration(project: Project): boolean {
+  const directory = configDirectory(project.root, '.cursor', false);
+  const file = readLocalFile(join(directory, 'mcp.json'), settingsLimit);
+  if (!file) return false;
+  const entry = cursorSettings(file.bytes).servers.agentcore;
+  if (
+    !entry ||
+    typeof entry !== 'object' ||
+    !('args' in entry) ||
+    !Array.isArray(entry.args)
+  )
+    return false;
+  return isDeepStrictEqual(entry.args.slice(1), [
+    'mcp',
+    '--project',
+    project.root,
+    '--data-dir',
+    project.dataRoot,
+  ]);
 }
 
 export function configureCursor(
@@ -112,19 +130,7 @@ export function configureCursor(
   return withSettingsLock(directory, () => {
     const path = join(directory, 'mcp.json');
     const previous = readLocalFile(path, settingsLimit);
-    let document: Record<string, unknown>;
-    try {
-      document = parseConfigObject(previous?.bytes);
-    } catch {
-      throw new InstallError('Expected valid, unambiguous Cursor MCP JSON.');
-    }
-    const raw = Object.hasOwn(document, 'mcpServers')
-      ? document.mcpServers
-      : {};
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      throw new InstallError('Expected a Cursor mcpServers object.');
-    }
-    const servers = { ...raw } as Record<string, unknown>;
+    const { document, servers } = cursorSettings(previous?.bytes);
     const entry = mcpEntry(project, runtime);
     const rules = configDirectory(directory, 'rules', false);
     const rulePath = join(rules, 'agentcore-session.mdc');
@@ -136,13 +142,9 @@ export function configureCursor(
         'The Cursor AgentCore session rule has local changes. Review the rule before retrying.',
       );
     }
-    const updateRule = () => {
-      if (remove && existingRule)
+    const removeRule = () => {
+      if (existingRule)
         replaceLocalFile(rulePath, existingRule, null, settingsLimit);
-      if (!remove && !existingRule) {
-        configDirectory(directory, 'rules', true);
-        replaceLocalFile(rulePath, null, rule, settingsLimit);
-      }
     };
     if (Object.hasOwn(servers, 'agentcore')) {
       if (!isDeepStrictEqual(servers.agentcore, entry)) {
@@ -151,13 +153,13 @@ export function configureCursor(
         );
       }
       if (!remove) {
-        updateRule();
+        removeRule();
         return 'already-installed';
       }
       delete servers.agentcore;
     } else {
       if (remove) {
-        updateRule();
+        removeRule();
         return 'not-installed';
       }
       servers.agentcore = entry;
@@ -166,7 +168,7 @@ export function configureCursor(
       JSON.stringify({ ...document, mcpServers: servers }, null, 2) + '\n',
     );
     replaceLocalFile(path, previous, next, settingsLimit);
-    updateRule();
+    removeRule();
     return remove ? 'removed' : 'installed';
   });
 }

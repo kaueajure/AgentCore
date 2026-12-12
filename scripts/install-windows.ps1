@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Project = (Get-Location).Path,
-    [string]$PackagePath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts/agentcore-toolkit-0.3.1.tgz'),
+    [string]$PackagePath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts/agentcore-toolkit-0.3.2.tgz'),
     [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'AgentCore/cli'),
     [switch]$Dashboard
 )

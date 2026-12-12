@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Stabilization
+
+- Normalize repository text to LF on all checkouts.
+- Scope Codex and Cursor configuration and summary requests to one project, with cleanup for matching legacy global entries.
+- Detect native executables and Windows batch shims and report malformed or oversized Codex JSONL as an incomplete run.
+
 ## 0.3.1 — Session instructions
 
 - Automatic session-start instruction in the Codex user configuration.

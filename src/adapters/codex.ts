@@ -19,7 +19,7 @@ export interface CodexCapture {
 }
 
 /** Extract allowlisted metadata from one fresh Codex exec turn. */
-export function createCodexCapture() {
+export function createCodexCapture({ countCommands = true } = {}) {
   let sessionId: string | undefined;
   let outcome: CodexCapture['outcome'] | undefined;
   let usage: z.infer<typeof totals> | undefined;
@@ -45,7 +45,9 @@ export function createCodexCapture() {
     } else if (type === 'item.completed' && started && !outcome) {
       const { item } = z.object({ item: message }).parse(raw);
       if (item.type === 'command_execution') {
-        commands.add(z.object({ item: z.object({ id }) }).parse(raw).item.id);
+        const commandId = z.object({ item: z.object({ id }) }).parse(raw)
+          .item.id;
+        if (countCommands) commands.add(commandId);
       }
     }
   }

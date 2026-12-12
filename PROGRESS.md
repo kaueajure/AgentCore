@@ -1,5 +1,14 @@
 # Progress
 
+## Stabilization audit — 0.3.2
+
+- The [baseline GitHub Actions run](https://github.com/kaueajure/AgentCore/actions/runs/49008220312) passed on Linux and macOS and failed at Prettier for both Windows jobs. A disposable Windows checkout with `core.autocrlf=true` reproduced the failure. A fresh checkout using the new attributes produced LF and passed formatting with the same Git setting.
+- Windows x64 passed `npm ci`, typecheck, lint, formatting, Vitest, native verifier calibration, build and installed-tarball smoke on Node 24.15.0 and 24.22.1. Each run passed 69 tests and skipped one Unix-only test. npm audit reported zero known vulnerabilities, and `git diff --check` passed.
+- Project-local Codex and Cursor setup uses a shared instruction and a matching workspace root for each summary request. Isolation tests imported the same session ID with different readings into two SQLite databases under one data directory. Each registration returned only its own data, and rejected the other project's root and missing roots. Registration, repeat setup, preserved user settings, managed legacy cleanup and independent removal were exercised. Local Codex and Cursor CLI diagnostics discovered the tool in two disposable workspaces and found it absent from a control workspace. Codex also exposed the instruction in its offline prompt diagnostic. Actual model tool selection and Cursor editor rule injection remain unverified.
+- Windows executable tests cover the three supported agents and real `.cmd` and `.bat` processes with spaces and shell metacharacters in the path. The launcher regression verifies failure status for an oversized final reply. JSONL tests cover empty lines, split UTF-8, oversized and malformed input, with a fixed per-line byte limit. A SQLite regression rejects an observation from a different provider when its session ID collides with an existing import. The MCP latest-run lookup and read use one transaction.
+- Both offline fixtures were replayed twice with matching verdicts and byte deltas. The progress fixture retained one verified completion per strategy and a 119-byte difference. The native verifier rejected the starting states and accepted both reference states. Recorded usage does not establish token savings or billed cost. No live model runs were started for the audit.
+- The local release archive is `artifacts/agentcore-toolkit-0.3.2.tgz`, SHA-256 `e6a696dd10ce4241b05098ade2d2ab0a51babdd5601592501416daeceb2a1429`. The TOML parser is `smol-toml` 1.9.1 under BSD-3-Clause. Hosted CI for these changes and real Claude Code hook validation remain pending.
+
 ## Session startup instructions
 
 AgentCore 0.3.1 installs a user-level Codex instruction and a Cursor local user plugin with an always-applied rule. It also installs the Cursor rule in the configured project. The instruction requests one read-only summary per new session.

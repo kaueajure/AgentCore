@@ -56,18 +56,20 @@ export function storeBenchmark(
 
 export function getBenchmark(
   db: DatabaseSync,
-  id: string,
+  id?: string,
 ): BenchmarkRun | undefined {
   if (schemaVersion(db) < 2) return undefined;
   return transaction(db, 'read', () => {
+    const runId = id ?? listBenchmarks(db, 1, 0)[0]?.id;
+    if (!runId) return undefined;
     const row = db
       .prepare('SELECT metadata FROM eval_runs WHERE id = ?')
-      .get(id);
+      .get(runId);
     if (typeof row?.metadata !== 'string') return undefined;
     const metadata = JSON.parse(row.metadata) as RunMetadata;
     const tasks = db
       .prepare('SELECT snapshot FROM tasks WHERE run_id = ? ORDER BY ordinal')
-      .all(id)
+      .all(runId)
       .map(
         (entry) =>
           JSON.parse(String(entry.snapshot)) as BenchmarkRun['tasks'][number],
@@ -76,7 +78,7 @@ export function getBenchmark(
       .prepare(
         'SELECT result FROM eval_results WHERE run_id = ? ORDER BY ordinal',
       )
-      .all(id)
+      .all(runId)
       .map((entry) => JSON.parse(String(entry.result)) as TrialResult);
     const transformations =
       schemaVersion(db) < 3
@@ -85,7 +87,7 @@ export function getBenchmark(
             .prepare(
               'SELECT detail FROM transformations WHERE run_id = ? ORDER BY ordinal',
             )
-            .all(id)
+            .all(runId)
             .map((entry) => JSON.parse(String(entry.detail)) as Transformation);
     return { ...metadata, tasks, trials, transformations };
   });

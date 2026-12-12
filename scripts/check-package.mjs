@@ -259,7 +259,10 @@ try {
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: 'agentcore_summary' },
+        params: {
+          name: 'agentcore_summary',
+          arguments: { projectRoot: temporaryDirectory },
+        },
       },
     ]
       .map((request) => JSON.stringify(request))

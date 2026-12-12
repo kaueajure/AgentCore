@@ -1,6 +1,6 @@
 {
   "name": "agentcore-toolkit",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Local toolkit for measuring coding-agent efficiency.",
   "type": "module",
@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "commander": "15.1.0",
+    "smol-toml": "1.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

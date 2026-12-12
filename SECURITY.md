@@ -12,6 +12,8 @@ Use an app-specific directory private to the current user, using the OS local da
 
 Merge only AgentCore-owned entries into the local Claude settings file. Invoke the underlying Node script with discrete arguments. Validate JSON before edits, compare the source before replacement and use a same-directory temporary file plus atomic replacement. Keep ownership and fingerprints in the protected local installation record. Restrict byte-for-byte backups to structurally empty configurations. Preserve values and unrelated edits in the project file. Restore an eligible backup only if the current file still matches the known installed version. Installation tests use disposable projects.
 
+The Codex and Cursor installers register a project-local MCP workspace and preserve unrelated settings. The read-only summary requires the workspace root as an input and compares the canonical path to the configured project before opening SQLite. This check guards against accidental use of a stale or foreign registration. Trusted clients and the current OS account remain responsible for access to local files. The Windows Codex batch adapter uses fixed command templates and sends prompts over stdin.
+
 ## Retention and recovery
 
 Retention is 30 days for observation and evaluation metadata and 7 days for authorized originals and installer backups. Run `prune` for expiry maintenance outside the hook path. The [installation guide](docs/installation.md) describes separate purge and uninstall behavior. Logical removal can leave bytes in SQLite pages, OS snapshots or backup copies.

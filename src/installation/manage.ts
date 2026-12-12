@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, lstatSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { installedExecutable } from './executable.js';
 import process from 'node:process';
 import { z } from 'zod';
 import { databasePath, privateDataRoot } from '../storage/project.js';
@@ -327,14 +328,5 @@ export function inspectInstallation(project: Project) {
 }
 
 export function claudeOnPath(): boolean {
-  const names =
-    process.platform === 'win32'
-      ? ['claude.exe', 'claude.cmd', 'claude.bat']
-      : ['claude'];
-  return (process.env.PATH ?? '')
-    .split(delimiter)
-    .filter(isAbsolute)
-    .some((directory) =>
-      names.some((name) => fileExists(join(directory, name), true)),
-    );
+  return installedExecutable('claude') !== undefined;
 }

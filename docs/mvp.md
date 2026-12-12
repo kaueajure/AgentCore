@@ -4,18 +4,18 @@
 
 Coding agents can complete a task with different costs, latency, success rates and amounts of rework. A shorter tool result alone cannot tell a team whether a strategy improves any of those outcomes. The hypothesis is that selective filtering can reduce the cost per objectively verified completion while preserving success and critical quality and keeping latency within an agreed budget. The target of 15% lower cost is experimental.
 
-The MVP is a local CLI with Claude Code observation, event normalization, SQLite, session and task reporting, explicit usage import, selective filtering, authorized original recovery, replay with an objective verifier, exports, and reversible installation. The first supported integration target is local Claude Code on a version that passes the runtime contract. Codex and Cursor are research targets. Out of scope are a web or mobile UI, remote telemetry or storage, account integration, third-party proxy, autonomous memory, semantic index, custom sandbox, multi-agent control and payment features.
+The original MVP centered on a local CLI with Claude Code observation, event normalization, SQLite, session and task reporting, explicit usage import, selective filtering, authorized original recovery, replay with an objective verifier, JSON exports, and reversible installation. The current toolkit adds a loopback dashboard, Codex usage import and launcher, and project-scoped MCP summaries for Codex and Cursor. Remote telemetry or storage, account integration, third-party proxies, autonomous memory, semantic indexing, custom sandboxes, multi-agent control and payment features remain outside scope. The [integration matrix](integrations.md) records evidence separately from implementation.
 
 ## Functional requirements
 
 | Area | Required behavior |
 | --- | --- |
-| Installation | `init` registers only project-local hooks, `doctor` diagnoses without edits, `status` shows observed state and capabilities, and `uninstall` removes only owned entries. |
+| Installation | `init` registers project-local Claude Code hooks. `doctor` diagnoses without edits and `uninstall` removes owned hooks. `setup` manages project-local Codex and Cursor MCP configuration and the shared instruction. |
 | Intake | Validate bounded stdin against the documented Claude hook type; persist allowlisted metadata. Accept out-of-order events, deduplicate reliable identities and expose missing observations. |
-| Reports | `report` shows sessions and explicit tasks, event/tool counts, failures, incomplete observations, compactions, available durations and separately sourced usage. `export` writes a versioned metadata-only report. Provide human and JSON output. |
+| Reports | `report` shows session metadata and separately sourced usage. `report --json` and `benchmark show --json` provide versioned file-ready output. The dashboard and MCP summary expose read-only project data. |
 | Usage | Accept explicitly supplied documented headless JSON and extract session-level metrics only. Prefer one fresh headless conversation per task for comparisons. Report unavailable values explicitly. |
 | Context | Pass through by default. Analyze eligible outputs, optionally apply a tested strategy and record its effects and recovery status. Recovery requires explicit opt-in, authorization by local project scope and retention compliance. |
-| Evaluation | `benchmark` runs deterministic replay, invokes declared local verifiers and compares strategy results. Store run provenance, objective verdicts and metrics; export results. |
+| Evaluation | `benchmark run` replays pinned fixture output and evaluates declarative artifact checks. The separate native calibration command checks base and reference cases. The live harness remains a separate experiment gate. |
 | Lifecycle | Expose retention and a project-scoped purge with confirmation. Purge and uninstall are separate operations. |
 
 ## Nonfunctional requirements

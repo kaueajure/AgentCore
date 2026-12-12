@@ -23,6 +23,8 @@ The [sample manifest](../benchmarks/sample/manifest.json) tests a JSON summary a
 
 The report computes byte and verified-outcome differences on paired task repetitions. Cost uses all priced attempts including failed attempts and retries. Missing values or mixed provenance make the group cost unavailable. Replay overhead measures in-memory validation and accounting. Fixture elapsed time is separately supplied evidence. Repeat runs preserve checks, bytes and digests, with a new run ID, timestamp and local timing.
 
+The progress fixture compares the unmodified trace and the AgentCore filter on the same task, checks and repetition. The sample fixture's recorded reference illustrates replay comparison. The two native Codex baselines recorded in the [pilot evidence](../benchmarks/native/baseline-evidence.json) produced zero verified completions and cannot establish live savings.
+
 ### Evidence limits
 
 Replay measures output size, declared invariants and local compute. Full-task experiments are needed to measure agent quality, provider usage and task economics. Expand the replay corpus with larger noisy logs and diagnostic-heavy cases before evaluating an optimizer.

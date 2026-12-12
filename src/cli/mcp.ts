@@ -1,17 +1,16 @@
 import type { Readable } from 'node:stream';
+import { realpathSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { benchmarkReport } from '../evaluation/report.js';
-import { getBenchmark, listBenchmarks } from '../storage/benchmarks.js';
+import { getBenchmark } from '../storage/benchmarks.js';
 import { projectFor } from '../storage/project.js';
 import type { Project } from '../storage/project.js';
 import { readSessionReports } from '../storage/session-report.js';
 import { openStore } from '../storage/sqlite.js';
 import { boundedLines } from './lines.js';
 import type { ProjectOptions } from './observability.js';
-import {
-  sessionInstruction,
-  summaryToolName,
-} from '../installation/session-instructions.js';
+import { summaryToolName } from '../installation/session-instructions.js';
 
 const versions = new Set([
   '2024-11-05',
@@ -23,7 +22,17 @@ const tool = {
   name: summaryToolName,
   description:
     'Read anonymous efficiency metrics for the configured local project. Replay savings are bytes. Imported tokens describe consumption; unavailable savings remain null.',
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      projectRoot: {
+        type: 'string',
+        description: 'Absolute root of the current workspace',
+      },
+    },
+    required: ['projectRoot'],
+    additionalProperties: false,
+  },
 };
 const envelope = z.object({
   jsonrpc: z.literal('2.0'),
@@ -38,8 +47,7 @@ async function summary(project: Project) {
     const recent = db
       ? readSessionReports(db, undefined, 8, 'claude-code.headless')
       : [];
-    const latest = db ? listBenchmarks(db, 1, 0)[0] : undefined;
-    const benchmark = db && latest ? getBenchmark(db, latest.id) : undefined;
+    const benchmark = db ? getBenchmark(db) : undefined;
     const comparisons = benchmark ? benchmarkReport(benchmark).comparisons : [];
     const comparison = comparisons.find(
       (item) => item.strategy === 'agentcore' && item.outputByteDelta !== null,
@@ -82,6 +90,7 @@ export async function serveMcp(
   version: string,
 ) {
   const project = projectFor(options.project, options.dataDir);
+  const canonicalRoot = realpathSync.native(project.root);
   let negotiated = false;
   const reply = (id: string | number | null, payload: object) =>
     send(JSON.stringify({ jsonrpc: '2.0', id, ...payload }) + '\n');
@@ -122,7 +131,6 @@ export async function serveMcp(
           protocolVersion: versions.has(requested) ? requested : '2025-11-25',
           capabilities: { tools: {} },
           serverInfo: { name: 'agentcore', version },
-          instructions: sessionInstruction,
         },
       });
     } else if (method === 'ping') {
@@ -135,12 +143,32 @@ export async function serveMcp(
       const args = z
         .object({
           name: z.literal(tool.name),
-          arguments: z.strictObject({}).optional(),
+          arguments: z.strictObject({
+            projectRoot: z.string().max(32767).refine(isAbsolute),
+          }),
         })
         .safeParse(params);
       if (!args.success) {
         reply(id, {
           error: { code: -32602, message: 'Unknown tool or invalid arguments' },
+        });
+        continue;
+      }
+      let matches = false;
+      try {
+        matches =
+          realpathSync.native(args.data.arguments.projectRoot) ===
+          canonicalRoot;
+      } catch {
+        // An unavailable workspace has no readable metrics.
+      }
+      if (!matches) {
+        reply(id, {
+          error: {
+            code: -32602,
+            message:
+              'The workspace does not match the configured AgentCore project.',
+          },
         });
         continue;
       }

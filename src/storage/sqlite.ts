@@ -178,12 +178,24 @@ function ensureSession(
   platform: string,
   sessionId: string,
 ): void {
-  db.prepare(
-    `
+  const inserted = db
+    .prepare(
+      `
     INSERT INTO sessions (id, project_id, platform) VALUES (?, ?, ?)
     ON CONFLICT(id) DO NOTHING
   `,
-  ).run(sessionId, projectId, platform);
+    )
+    .run(sessionId, projectId, platform);
+  if (inserted.changes === 0) {
+    const existing = db
+      .prepare('SELECT project_id, platform FROM sessions WHERE id = ?')
+      .get(sessionId);
+    if (existing?.project_id !== projectId || existing.platform !== platform) {
+      throw new Error(
+        'Session identity belongs to another integration or project',
+      );
+    }
+  }
 }
 
 export function storeObservation(db: DatabaseSync, event: Observation): void {

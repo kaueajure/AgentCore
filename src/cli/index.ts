@@ -68,7 +68,7 @@ export async function runCli(
     .option('--all', 'Configure all supported agents detected on this machine')
     .option(
       '--codex',
-      'Install the Codex user session instruction and project MCP tool',
+      'Install the project session instruction and Codex MCP tool',
     )
     .option(
       '--claude',
@@ -116,14 +116,16 @@ export async function runCli(
               'Run setup through the installed AgentCore CLI.',
             );
           const { projectFor } = await import('../storage/project.js');
-          const { configureCodex, installedExecutable } =
-            await import('../installation/codex.js');
+          const { installedExecutable } =
+            await import('../installation/executable.js');
+          const { setupProjectAgents } =
+            await import('../installation/setup.js');
           const project = projectFor(options.project, options.dataDir);
           const codex =
             options.all || options.codex || options.removeCodex
               ? installedExecutable('codex')
               : undefined;
-          if ((options.codex || options.removeCodex) && !codex)
+          if (options.codex && !codex)
             throw new InstallError('Codex CLI was not found on PATH.');
           const cursor =
             options.all || options.cursor
@@ -141,27 +143,16 @@ export async function runCli(
             throw new InstallError(
               'No supported local agent was found on PATH.',
             );
-          if (codex) {
-            const result = configureCodex(
-              project,
-              runtime,
-              codex,
-              options.removeCodex,
-            );
-            output.writeOut(`Codex MCP ${result.name}: ${result.state}.\n`);
-            if (!options.removeCodex)
-              output.writeOut('Codex user session instruction configured.\n');
-          }
-          if (cursor || options.removeCursor) {
-            const { configureCursor, configureCursorPlugin } =
-              await import('../installation/cursor.js');
-            output.writeOut(
-              `Cursor project MCP and session rule: ${configureCursor(project, runtime, options.removeCursor)}.\n`,
-            );
-            output.writeOut(
-              `Cursor user session plugin: ${configureCursorPlugin(project, runtime, options.removeCursor)}.\n`,
-            );
-          }
+          const integrations = setupProjectAgents(project, runtime, {
+            codex,
+            cursor,
+            removeCodex: options.removeCodex,
+            removeCursor: options.removeCursor,
+          });
+          if (integrations.codex)
+            output.writeOut(`Codex project MCP: ${integrations.codex}.\n`);
+          if (integrations.cursor)
+            output.writeOut(`Cursor project MCP: ${integrations.cursor}.\n`);
           if (claude) {
             const { installProject } =
               await import('../installation/manage.js');
@@ -219,6 +210,10 @@ export async function runCli(
         if (result.recorded)
           output.writeOut('Codex session metrics saved locally.\n');
         else output.writeErr('Codex session metrics were unavailable.\n');
+        if (result.invalidOutput)
+          output.writeErr(
+            'Codex returned invalid, incomplete or oversized JSONL. Some output may be missing.\n',
+          );
         if (!result.ok) status = 1;
       } catch {
         output.writeErr(

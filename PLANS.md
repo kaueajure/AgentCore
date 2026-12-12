@@ -15,3 +15,5 @@ For substantial work, record the goal and observable acceptance criteria, inspec
 | 8. Conditional expansion | MVP evidence and explicit decision | Evaluate Codex first, Cursor next. Gate other capabilities on measured need and approved scope. |
 
 Phase 2 uses temporary project configuration to verify the contract before the installer is built. Phases 3 and 4 keep replay independent of live-agent access and keep paid experiments out of CI. If the minimum live rewrite contract fails, retain offline filtering and passive reporting and revise Phase 6 before comparing AgentCore live.
+
+The original phases above are retained as decision history. Current stabilization requires normalized checkout line endings, the package and concurrency checks on the six CI combinations, safe Windows executable discovery, and isolated Codex and Cursor summaries with reversible project setup. The launcher and dashboard are available locally. Live output replacement, a paired full-task efficiency result and billed-cost savings retain their separate evidence gates. See [current verification](PROGRESS.md).

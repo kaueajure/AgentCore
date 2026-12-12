@@ -1,72 +1,29 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
-import process from 'node:process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { parse } from 'smol-toml';
 import { z } from 'zod';
-import type { RuntimePaths } from './settings.js';
 import type { Project } from '../storage/project.js';
-import { codexHome, configureCodexRule } from './codex-rule.js';
-import { InstallError, withSettingsLock } from './files.js';
+import { codexHome, configureSessionRules } from './codex-rule.js';
+import { codexInvocation } from './executable.js';
+import {
+  configDirectory,
+  InstallError,
+  readLocalFile,
+  replaceLocalFile,
+  withSettingsLock,
+} from './files.js';
+import { settingsLimit } from './settings.js';
+import type { RuntimePaths } from './settings.js';
 
-export function installedExecutable(
-  name: 'codex' | 'claude' | 'cursor',
-): string | undefined {
-  const filename =
-    process.platform === 'win32'
-      ? name + (name === 'cursor' ? '.cmd' : '.exe')
-      : name;
-  for (const directory of (process.env.PATH ?? '')
-    .split(delimiter)
-    .filter(isAbsolute)) {
-    const path = join(directory, filename);
-    try {
-      if (!statSync(path).isFile()) continue;
-      if (process.platform !== 'win32') accessSync(path, constants.X_OK);
-      return path;
-    } catch {
-      // Continue checking the remaining PATH entries.
-    }
-  }
-  return undefined;
-}
+const start = '# AgentCore MCP configuration start';
+const end = '# AgentCore MCP configuration end';
+const createdFile = '# AgentCore created this file\n';
+const serverName = 'agentcore';
 
-const entrySchema = z.object({
-  name: z.string(),
-  enabled: z.boolean().optional(),
-  transport: z.unknown(),
-});
-const stdioSchema = z.object({
-  type: z.literal('stdio'),
-  command: z.string(),
-  args: z.array(z.string()),
-});
-
-function invoke(executable: string, args: string[], cwd: string): string {
-  try {
-    return execFileSync(executable, args, {
-      cwd,
-      encoding: 'utf8',
-      timeout: 10_000,
-      maxBuffer: 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch {
-    throw new InstallError(
-      'The Codex MCP command failed. Check the local Codex configuration and policies.',
-    );
-  }
-}
-
-export function configureCodex(
-  project: Project,
-  runtime: RuntimePaths,
-  executable: string,
-  remove = false,
-  home = codexHome(),
-) {
-  const name = 'agentcore-' + project.id.slice(0, 16);
-  const args = [
+export function mcpArgs(project: Project, runtime: RuntimePaths) {
+  return [
     runtime.entry,
     'mcp',
     '--project',
@@ -74,84 +31,172 @@ export function configureCodex(
     '--data-dir',
     project.dataRoot,
   ];
-  // Codex owns its account configuration. Use public commands for MCP changes.
-  const list = () =>
-    z
-      .array(entrySchema)
-      .parse(
-        JSON.parse(invoke(executable, ['mcp', 'list', '--json'], project.root)),
+}
+
+function parseConfig(content: Buffer) {
+  try {
+    return parse(new TextDecoder('utf-8', { fatal: true }).decode(content));
+  } catch {
+    throw new InstallError(
+      'Expected valid Codex project TOML with a separate MCP server table.',
+    );
+  }
+}
+
+function projectConfigPath(project: Project, create = false) {
+  return join(configDirectory(project.root, '.codex', create), 'config.toml');
+}
+
+export function hasCodexRegistration(project: Project) {
+  return (
+    readLocalFile(projectConfigPath(project), settingsLimit)?.bytes.includes(
+      start,
+    ) ?? false
+  );
+}
+
+/** Caller serializes project settings edits. */
+export function configureCodex(
+  project: Project,
+  runtime: RuntimePaths,
+  remove = false,
+) {
+  const path = projectConfigPath(project, !remove);
+  const previous = readLocalFile(path, settingsLimit);
+  const content = previous?.bytes ?? Buffer.alloc(0);
+  const transport = { command: runtime.node, args: mcpArgs(project, runtime) };
+  const text = `\n\n${start}\n[mcp_servers.${serverName}]\ncommand = ${JSON.stringify(transport.command)}\nargs = ${JSON.stringify(transport.args)}\n${end}\n`;
+  const lineEnding = content.includes('\r\n') ? '\r\n' : '\n';
+  const block = (created: boolean, ending: string) =>
+    Buffer.from((created ? createdFile + text : text).replaceAll('\n', ending));
+  const candidates = [true, false].flatMap((created) =>
+    ['\n', '\r\n'].map((ending) => ({
+      created,
+      bytes: block(created, ending),
+    })),
+  );
+  const match = candidates.find(({ bytes }) => content.includes(bytes));
+  const index = match ? content.indexOf(match.bytes) : -1;
+  if (index === -1 && (content.includes(start) || content.includes(end))) {
+    throw new InstallError(
+      'The managed Codex MCP configuration has local changes or uses a different installation.',
+    );
+  }
+  if (remove && index === -1) return 'not-installed';
+  const existing = parseConfig(content);
+  const servers = existing.mcp_servers;
+  if (match) {
+    const remainder = Buffer.concat([
+      content.subarray(0, index),
+      content.subarray(index + match.bytes.length),
+    ]);
+    const original = parseConfig(remainder);
+    if (
+      !isDeepStrictEqual(
+        existing,
+        {
+          ...original,
+          mcp_servers: {
+            ...(original.mcp_servers as object),
+            [serverName]: transport,
+          },
+        },
+        { skipPrototype: true },
+      )
+    ) {
+      throw new InstallError(
+        'Codex MCP configuration extends the managed server. Review it before retrying.',
       );
-  return withSettingsLock(home, () => {
-    const entries = list();
-    const existing = entries.find((entry) => entry.name === name);
-    if (existing) {
-      const transport = stdioSchema.safeParse(existing.transport);
+    }
+    if (!remove) return 'already-installed';
+    replaceLocalFile(
+      path,
+      previous,
+      match.created && remainder.length === 0 ? null : remainder,
+      settingsLimit,
+    );
+    return 'removed';
+  }
+  if (typeof servers === 'object' && Object.hasOwn(servers, serverName)) {
+    throw new InstallError(
+      'The Codex agentcore server is already configured. Its configuration was preserved.',
+    );
+  }
+  const next = Buffer.concat([content, block(!previous, lineEnding)]);
+  if (
+    !isDeepStrictEqual(
+      parseConfig(next),
+      {
+        ...existing,
+        mcp_servers: { ...(servers as object), [serverName]: transport },
+      },
+      { skipPrototype: true },
+    )
+  ) {
+    throw new InstallError(
+      'Adding the managed Codex MCP table would change other settings.',
+    );
+  }
+  replaceLocalFile(path, previous, next, settingsLimit);
+  return 'installed';
+}
+
+const entryList = z.array(
+  z.object({ name: z.string(), transport: z.unknown() }),
+);
+
+/** Remove only the known project registration from older AgentCore versions. */
+export function removeLegacyCodex(
+  project: Project,
+  runtime: RuntimePaths,
+  executable: string,
+  home = codexHome(),
+) {
+  if (!home || !existsSync(home)) return;
+  const name = 'agentcore-' + project.id.slice(0, 16);
+  withSettingsLock(home, () => {
+    const invoke = (operation: ReturnType<typeof codexInvocation>) => {
+      try {
+        return execFileSync(operation.file, operation.args, {
+          ...operation.options,
+          cwd: home,
+          encoding: 'utf8',
+          timeout: 10_000,
+          maxBuffer: 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch {
+        throw new InstallError('Could not check legacy Codex MCP settings.');
+      }
+    };
+    const list = () =>
+      entryList.parse(JSON.parse(invoke(codexInvocation(executable, 'list'))));
+    const entry = list().find((item) => item.name === name);
+    if (entry) {
+      const transport = z
+        .object({
+          type: z.literal('stdio'),
+          command: z.string(),
+          args: z.array(z.string()),
+        })
+        .safeParse(entry.transport);
       if (
         !transport.success ||
         !isDeepStrictEqual(transport.data, {
           type: 'stdio',
           command: runtime.node,
-          args,
+          args: mcpArgs(project, runtime),
         })
       ) {
         throw new InstallError(
-          'The project MCP name is already in use by a different command. Its configuration was preserved.',
+          'The legacy Codex server differs from this installation. Its settings were preserved.',
         );
       }
-      if (remove) {
-        const last = !entries.some(
-          (entry) => entry.name !== name && isAgentCoreEntry(entry),
-        );
-        if (last) configureCodexRule(home, true);
-        invoke(executable, ['mcp', 'remove', name], project.root);
-        if (list().some((entry) => entry.name === name))
-          throw new InstallError('Codex still reports the project MCP server.');
-        return { name, state: 'removed' } as const;
-      }
-      if (existing.enabled === false)
-        throw new InstallError(
-          'The matching Codex MCP entry is disabled in Codex settings.',
-        );
-      configureCodexRule(home, false);
-      return { name, state: 'already-installed' } as const;
+      invoke(codexInvocation(executable, 'remove', name));
+      if (list().some((item) => item.name === name))
+        throw new InstallError('Codex still reports the legacy server.');
     }
-    if (remove) {
-      if (!entries.some(isAgentCoreEntry)) configureCodexRule(home, true);
-      return { name, state: 'not-installed' } as const;
-    }
-
-    invoke(
-      executable,
-      ['mcp', 'add', name, '--', runtime.node, ...args],
-      project.root,
-    );
-    const added = list().find((entry) => entry.name === name);
-    const transport = stdioSchema.safeParse(added?.transport);
-    if (
-      !transport.success ||
-      added?.enabled === false ||
-      !isDeepStrictEqual(transport.data, {
-        type: 'stdio',
-        command: runtime.node,
-        args,
-      })
-    ) {
-      throw new InstallError(
-        'Codex did not confirm the AgentCore MCP registration.',
-      );
-    }
-    configureCodexRule(home, false);
-    return { name, state: 'installed' } as const;
+    // The previous global instruction would prompt for data outside the active workspace.
+    configureSessionRules(home, true, true);
   });
-}
-
-function isAgentCoreEntry(entry: z.infer<typeof entrySchema>): boolean {
-  const transport = stdioSchema.safeParse(entry.transport);
-  return (
-    /^agentcore-[0-9a-f]{16}$/.test(entry.name) &&
-    transport.success &&
-    transport.data.args[1] === 'mcp' &&
-    transport.data.args[2] === '--project' &&
-    transport.data.args[4] === '--data-dir'
-  );
 }

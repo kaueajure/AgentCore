@@ -1,6 +1,6 @@
 # AgentCore
 
-AgentCore is a local toolkit for evaluating coding-agent efficiency per verified task completion. It records passive Claude Code hook metadata and runs offline replay benchmarks with objective checks. See [PROGRESS.md](PROGRESS.md) for integration status.
+AgentCore is a local toolkit for evaluating coding-agent efficiency per verified task completion. It records passive Claude Code hook metadata, imports Codex usage, exposes a project-scoped summary, and runs offline replay benchmarks with objective checks. The dashboard displays saved evidence, including replay byte changes and available token usage. See [PROGRESS.md](PROGRESS.md) for integration status.
 
 ## Run locally
 
@@ -16,13 +16,13 @@ node dist/cli/bin.js --version
 Pack the CLI with `npm pack`. In a separate npm project, install the generated tarball and invoke the local binary.
 
 ```sh
-npm install /path/to/agentcore-toolkit-0.3.1.tgz
+npm install /path/to/agentcore-toolkit-0.3.2.tgz
 npm exec -- agentcore --help
 ```
 
 ## Inspect observations
 
-Use the [automatic setup](docs/setup.md) to install the local CLI and register supported integrations in one Windows command.
+Use the [automatic setup](docs/setup.md) to install the local CLI and configure supported integrations for the selected project.
 
 Launch the [local dashboard](docs/dashboard.md) to see replay savings, tool decisions and recorded session usage in a browser.
 

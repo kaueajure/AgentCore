@@ -4,4 +4,5 @@ coverage/
 *.tgz
 *.tsbuildinfo
 /.cursor/mcp.json
+/.codex/config.toml
 /.cursor/rules/agentcore-session.mdc
