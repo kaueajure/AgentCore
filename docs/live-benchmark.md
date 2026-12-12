@@ -18,11 +18,13 @@ Keep the verifier and reference solution outside the agent's task directory. Nat
 
 For a live pilot, use the authorized included allowance. The official account rate-limit interface exposes windows and credit status. Purchased credits and automatic reload require separate verification before consuming an included-only allowance. [Usage limits](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits) · [Credit behavior](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans)
 
-The documented Codex `PostToolUse` hook can add context and reports `suppressOutput` as unsupported. That contract leaves the passive importer and offline filter as the current supported paths. [Codex hook outputs](https://developers.openai.com/codex/hooks)
+The documented Codex `PostToolUse` hook can add context or substitute feedback using a block or stop decision. Its `suppressOutput` and `updatedMCPToolOutput` fields are unsupported. AgentCore's current filter remains limited to offline replay. A feedback-based substitution would need separate compatibility and quality validation before receiving a live benchmark arm. [Codex hook outputs](https://developers.openai.com/codex/hooks)
 
 ### Native pilot results
 
 The [recorded baseline](../benchmarks/native/baseline-evidence.json) covers one instrumentation turn and one attempt per task using the authorized included quota. Both independent verifiers rejected their unchanged candidates despite successful CLI exit codes. The tool-delivery attempt produced a verified SQLite usage report. The rollback attempt's usage is unavailable. A separate non-model sandbox write probe succeeded, so the unchanged candidates alone do not establish a sandbox failure. Billed costs and a live filter comparison are unavailable.
+
+The 0.3.2 functional checks recalibrated both native task bases and references. They also verified Claude's Bash result on a loopback model-protocol fixture. A scripted server can verify request shape and pass-through but yields no evidence of a model's quality or usable token and cost figures. A standalone live baseline can follow the existing authorization gate. A paired efficiency benchmark first needs a real model smoke, matched task conditions, verified tool-result delivery for the chosen strategy, and comparable outcome and usage evidence. See [current evidence](../PROGRESS.md).
 
 ## Original SWE-bench path
 
