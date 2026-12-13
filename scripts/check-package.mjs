@@ -17,11 +17,27 @@ import { createInterface } from 'node:readline';
 
 const npmCli = process.env.npm_execpath;
 assert(npmCli, 'Run this check with npm run test:package.');
+const options = process.argv.slice(2);
+assert(
+  options.length === 0 || (options.length === 1 && options[0] === '--built'),
+);
 
 const repository = realpathSync(process.cwd());
 const manifest = JSON.parse(
   readFileSync(join(repository, 'package.json'), 'utf8'),
 );
+const reuseBuild = options.length === 1;
+if (reuseBuild) {
+  assert.equal(
+    manifest.scripts.prepack,
+    'npm run build',
+    'Review the reuse path if the prepack lifecycle changes.',
+  );
+  assert(
+    existsSync(join(repository, manifest.bin.agentcore)),
+    'Run npm run prepack before using --built.',
+  );
+}
 const tempRoot = realpathSync(tmpdir());
 const temporaryDirectory = realpathSync(
   mkdtempSync(join(tempRoot, 'AgentCore package ü ')),
@@ -39,7 +55,13 @@ function npm(args, cwd) {
 try {
   const inventory = JSON.parse(
     npm(
-      ['pack', '--json', '--pack-destination', temporaryDirectory],
+      [
+        'pack',
+        '--json',
+        '--pack-destination',
+        temporaryDirectory,
+        ...(reuseBuild ? ['--ignore-scripts'] : []),
+      ],
       repository,
     ),
   );

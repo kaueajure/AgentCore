@@ -57,13 +57,12 @@ Use `node dist/cli/bin.js experiment preflight` to check Codex authentication, s
 ## Verify changes
 
 ```sh
-npm run typecheck
-npm run lint
-npm run format:check
-npm test
-npm run test:native
-npm run build
-npm run test:package
+npm run validate:quick
+npm run validate:full
 ```
+
+The quick lane uses the installed dependencies and runs static checks, Vitest, native fixture calibration and the context suite. The context suite needs compiled JavaScript, so this lane runs the package's prepack build once before context checks. The full lane starts with a clean install and then smoke-tests the installed tarball from that build. Run individual checks while iterating on a small change. Both lanes run locally without a model.
+
+Typecheck, lint and formatting are independent after installation. The default lane runs them in sequence to avoid resource contention with process-based tests. CI runs the platform matrix in parallel. Context and package tests consume one build per job.
 
 See the [MVP specification](docs/mvp.md), [implementation plan](PLANS.md), and [security policy](SECURITY.md).

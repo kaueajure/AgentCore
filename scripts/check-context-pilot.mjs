@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
@@ -145,7 +146,7 @@ try {
   );
   assert.equal(existsSync(rejected), false);
   assert.equal(runCapture(join(project, 'capture.json'), '').status, 1);
-  const prepare = (digest, modality = '--semantic', sourceFile = file) =>
+  const prepare = (digest, modality = '--semantic-v2', sourceFile = file) =>
     run('./prepare-context-pilot.mjs', [
       modality,
       'sqlite-rollback',
@@ -172,6 +173,7 @@ try {
     sealNewPilotArtifacts(plan, [file]);
   };
   assert.equal(prepared.modality, 'mcp-semantic');
+  assert.equal(prepared.semanticContract, 'progress-v2');
   assert.equal(prepared.efficiencyScope, 'unavailable');
   assert.equal(prepared.attempts.length, 4);
   assert.notEqual(prepared.attempts[0].mode, prepared.attempts[2].mode);
@@ -183,17 +185,28 @@ try {
       prepared.inputDigest,
     );
   }
-  const first = prepared.attempts[0];
+  const [first] = prepared.attempts;
+  const progressAttempt = prepared.attempts.find(
+    ({ mode }) => mode === 'progress',
+  );
+  assert.ok(progressAttempt);
   const request = (id, method, params) =>
     JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
   const replies = checked(
-    spawnSync(first.server.command, first.server.args, {
+    spawnSync(progressAttempt.server.command, progressAttempt.server.args, {
       input:
         request(1, 'initialize', { protocolVersion: '2025-11-25' }) +
         request(2, 'tools/list', {}) +
         request(3, 'tools/call', {
           name: 'agentcore_read_progress',
-          arguments: { projectRoot: first.workspace },
+          arguments: { projectRoot: progressAttempt.workspace },
+        }) +
+        request(4, 'tools/call', {
+          name: 'agentcore_read_progress',
+          arguments: {
+            projectRoot: progressAttempt.workspace,
+            view: 'original',
+          },
         }),
       encoding: 'utf8',
       timeout: 30000,
@@ -211,11 +224,29 @@ try {
     replies[2]._meta['agentcore/context'].originalDigest,
     collected.sha256,
   );
-  const audit = readdirSync(first.vault).find((name) =>
+  const compact = replies[2].content[0].text;
+  const original = replies[3].content[0].text;
+  assert.match(
+    JSON.parse(compact).stdout,
+    /^\[progress\] compile \| total=12\r?\n\[progress\] finalize\r?\n$/,
+  );
+  assert.equal(original, JSON.stringify(json(file)));
+  assert.ok(Buffer.byteLength(compact) < Buffer.byteLength(original));
+  const audit = readdirSync(progressAttempt.vault).find((name) =>
     /^audit-.*\.jsonl$/.test(name),
   );
   assert.ok(audit);
-  verifyPilotAccess([plan, join(first.vault, audit)], true);
+  verifyPilotAccess([plan, join(progressAttempt.vault, audit)], true);
+  const [catalog, delivered, recoveredAudit] = readFileSync(
+    join(progressAttempt.vault, audit),
+    'utf8',
+  )
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(catalog.strategy, 'progress-v2');
+  assert.equal(delivered.outputContentDigest, sha256(compact));
+  assert.equal(recoveredAudit.outputContentDigest, sha256(original));
   const workflowDirectory = join(root, 'workflow');
   const workflow = JSON.parse(
     checked(
