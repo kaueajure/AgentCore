@@ -33,6 +33,7 @@ import {
   launchProtocol,
   launchHost,
   launchState,
+  recoveryBlockReason,
   updateLaunchReservation,
   administrativeProof,
 } from './context-pilot-launch.mjs';
@@ -70,6 +71,31 @@ const checked = (result) => {
   return result.stdout;
 };
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const syntheticRunnerPid = 2147483000;
+const launchModule = new URL('./context-pilot-launch.mjs', import.meta.url)
+  .href;
+const runnerModule = new URL('./run-context-pilot.mjs', import.meta.url).href;
+const recoverFixture = (args, syntheticChildPid = null) =>
+  spawnSync(
+    process.execPath,
+    [
+      '--experimental-test-module-mocks',
+      '--input-type=module',
+      '-e',
+      `import { mock } from 'node:test';
+      import * as launch from ${JSON.stringify(launchModule)};
+      const probe = pid => pid === ${syntheticRunnerPid} || pid === ${JSON.stringify(syntheticChildPid)}
+        ? 'ended' : launch.processState(pid);
+      mock.module(${JSON.stringify(launchModule)}, { namedExports: {
+        ...launch, launchState: (start, journal) => launch.launchState(start, journal, probe)
+      }});
+      process.argv.splice(1, 0, 'run-context-pilot');
+      await import(${JSON.stringify(runnerModule)});`,
+      '--',
+      ...args,
+    ],
+    { encoding: 'utf8', timeout: 30000, windowsHide: true },
+  );
 
 try {
   process.env.AGENTCORE_CAPTURE_TEST_SECRET = 'fixture-only';
@@ -345,6 +371,19 @@ try {
   );
   const pendingOnly = launchState(marker, {}, () => 'ended');
   assert.equal(pendingOnly.launch, 'pending');
+  assert.equal(recoveryBlockReason(pendingOnly), null);
+  assert.match(
+    recoveryBlockReason(launchState(marker, {}, () => 'occupied')),
+    /runner is still active/,
+  );
+  assert.match(
+    recoveryBlockReason(launchState(marker, {}, () => 'unknown')),
+    /runner is still active/,
+  );
+  assert.match(
+    recoveryBlockReason({ runner: 'ended', launch: 'unknown' }),
+    /launch state is unknown/,
+  );
   assert.equal(
     launchState({ ...marker, launchProtocol: undefined }, {}, () => 'ended')
       .launch,
@@ -410,8 +449,6 @@ try {
     );
   }
   const concurrentLock = join(root, 'concurrent.sqlite');
-  const launchModule = new URL('./context-pilot-launch.mjs', import.meta.url)
-    .href;
   const claim = (id) => {
     const worker = spawn(
       process.execPath,
@@ -452,20 +489,19 @@ try {
   await assert.rejects(noPrompt.evidence, /before supplying the prompt/);
   await noPrompt.closed;
   writeJournal(markerFile, marker);
-  const recover = () =>
-    run('./run-context-pilot.mjs', [
-      'recover',
-      planFile,
-      codex ?? process.execPath,
-      modeName,
-    ]);
-  assert.match(recover().stderr, /runner is still active/);
-  const ended = spawnSync(process.execPath, ['-e', ''], {
-    timeout: 10000,
-    windowsHide: true,
-  });
-  assert.equal(ended.status, 0);
-  marker.runnerPid = ended.pid;
+  const recoveryArgs = [
+    'recover',
+    planFile,
+    codex ?? process.execPath,
+    modeName,
+  ];
+  assert.match(
+    run('./run-context-pilot.mjs', recoveryArgs).stderr,
+    /runner is still active/,
+  );
+  marker.runnerPid = syntheticRunnerPid;
+  const syntheticChildPid = syntheticRunnerPid - 1;
+  const recover = () => recoverFixture(recoveryArgs, syntheticChildPid);
   writeJournal(markerFile, marker);
   writeJournal(join(first.vault, 'launch.json'), {
     id: marker.id,
@@ -491,6 +527,10 @@ try {
     child.kill('SIGKILL');
     await childClosed;
   }
+  writeJournal(join(first.vault, 'child.json'), {
+    id: marker.id,
+    pid: syntheticChildPid,
+  });
   checked(recover());
   updateLaunchReservation(lock, marker.id, false);
   updateLaunchReservation(lock, 'other-plan', true);
@@ -573,9 +613,7 @@ try {
         });
         writeJournal(stagedFailure, { unpublished: true });
       }
-      checked(
-        run('./run-context-pilot.mjs', ['recover', planFile, native, name]),
-      );
+      checked(recoverFixture(['recover', planFile, native, name]));
       const result = json(join(attempt.vault, 'result.json'));
       const present = attempt !== missing;
       assert.equal(result.candidateExists, present);
@@ -653,12 +691,7 @@ try {
   );
   sealNewPilotArtifacts(failingPlan, [failingMarker]);
   checked(
-    run('./run-context-pilot.mjs', [
-      'recover',
-      failingPlanFile,
-      process.execPath,
-      failingName,
-    ]),
+    recoverFixture(['recover', failingPlanFile, process.execPath, failingName]),
   );
   const verifierFailure = run('./run-context-pilot.mjs', [
     'verify',

@@ -1,5 +1,14 @@
 # Progress
 
+## V5.1.1 Windows CI and forensic coverage
+
+- [Reference CI](https://github.com/kaueajure/AgentCore/actions/runs/49151250216) tested `696ca8c`. Windows Node 24.15.0 and both Ubuntu and macOS slots passed. Windows Node 24.x failed at `test:context` at the runner-state guard. The old test reused an exited process PID across several fixtures. The failure message does not identify PID reuse as opposed to an unknown OS probe result.
+- Recovery fixtures now inject ended states for synthetic process identities. Separate tests still exercise real occupied runner and child PIDs and the production guard still rejects occupied, unknown and inconsistent states.
+- The forensic collector records safe public updates, checklist items and tool state. It reports unsupported events separately from dropped evidence, protocol failures and transports that terminate early. `projection-complete` describes the allowlisted projection only. Tests exercise malformed streams, redaction, trace tampering, truncation, mismatched scopes and the limits of the unchanged Progress encoding.
+- The old V5.1 plan, fixture, prompt and history were preserved. The changed runner and compiled digests required a fresh preflight. The new offline plan digest `2c2339513ebd582eec8f5099e6cd479a2d81feeed36d3c6bee51146223fc32dd` retains the fixture and prompt hashes, verifier and task-suite hashes, timeout and attempt order. Preflight passed in all four workspaces with Codex CLI 0.177.3. No attempt started.
+- Local Windows checks passed clean install, typecheck, lint, formatting, build, native calibration, package smoke and `git diff --check`. Vitest passed 112 tests and skipped one platform-specific test. Context tests passed on Node 24.15.0, 24.22.1 and 24.23.0. The new preflight receipt still matched the compiled build after the package smoke.
+- The patched tree requires a separate hosted run for acceptance. No model turn or new credit use is authorized by this maintenance work.
+
 ## V5.1 forensic instrumentation and explicit-count pilot
 
 - The historical audit matched the two compact deliveries and subsequent original-view requests. Intermediate public messages and raw error events were unavailable, so the cause of recovery and any duplicate incidents remain unknown. Those records were left intact. [Historical forensic report](docs/semantic-pilot-forensics.md)

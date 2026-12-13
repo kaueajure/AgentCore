@@ -20,7 +20,7 @@ export const launchJournal = [
 ];
 const bootIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-function processState(pid) {
+export function processState(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return 'unknown';
   try {
     process.kill(pid, 0);
@@ -28,6 +28,18 @@ function processState(pid) {
   } catch (error) {
     return error.code === 'ESRCH' ? 'ended' : 'unknown';
   }
+}
+
+export function recoveryBlockReason({ runner, launch }) {
+  if (runner !== 'ended')
+    return 'The runner is still active or its process state is unknown.';
+  if (launch === 'started' || launch === 'occupied')
+    return 'The recorded Codex child is still active or its PID was reused.';
+  if (launch === 'inconsistent')
+    return 'The Codex launch journal is inconsistent. The reservation was retained.';
+  if (launch !== 'ended' && launch !== 'pending')
+    return 'The Codex launch state is unknown. The attempt and reservation were retained.';
+  return null;
 }
 
 export function launchState(

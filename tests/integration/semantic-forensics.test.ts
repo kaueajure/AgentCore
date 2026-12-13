@@ -6,6 +6,9 @@ import { observeExperiment } from '../../src/adapters/codex.js';
 import { sha256 } from '../../src/context/capture.js';
 import {
   forensicChain,
+  forensicArtifactLimit,
+  forensicCoverage,
+  verifyForensicArtifact,
   verifyForensicChain,
 } from '../../src/context/forensic-chain.js';
 import { filterProgress } from '../../src/context/progress.js';
@@ -301,4 +304,176 @@ it('redacts a response outside the approved grammar and bounds oversized journal
   expect(observed.forensics?.dropped).toBeGreaterThan(0);
   expect(observed.forensics?.rows.length).toBeLessThanOrEqual(512);
   expect(JSON.stringify(observed.forensics)).not.toContain(rawBody);
+});
+
+it('captures public item updates without using them as completed answers or storing raw output', async () => {
+  const observed = await observeExperiment(
+    events(
+      ...start,
+      {
+        type: 'item.updated',
+        item: {
+          id: 'item_5',
+          type: 'agent_message',
+          text: 'I will check the original /Users/PRIVATE_NAME',
+        },
+      },
+      {
+        type: 'item.updated',
+        item: {
+          id: 'item_6',
+          type: 'command_execution',
+          aggregated_output: 'PRIVATE SHELL PAYLOAD',
+        },
+      },
+      {
+        type: 'item.updated',
+        item: { id: 'item_7', type: 'reasoning', text: 'PRIVATE REASONING' },
+      },
+      {
+        type: 'item.updated',
+        item: {
+          id: 'item_8',
+          type: 'todo_list',
+          items: [{ completed: false, text: 'check original PRIVATE_ITEM' }],
+        },
+      },
+      { type: 'item.updated', item: { type: 'plan', text: 'PRIVATE PLAN' } },
+      {
+        type: 'item.completed',
+        item: {
+          type: 'agent_message',
+          phase: 'commentary',
+          text: 'verify counts',
+        },
+      },
+      { type: 'item.updated', item: { type: 'private-unrecognized-item' } },
+      { type: 'private-unrecognized-event' },
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  expect(observed.progress?.interpretationObserved).toBe(false);
+  expect(observed.tools?.commands).toBe(0);
+  expect(observed.forensics?.dropped).toBe(0);
+  expect(observed.forensics?.rows[2]).toMatchObject({
+    event: 'agent.public-message-update',
+    data: { excerpt: 'i will check the original …' },
+  });
+  expect(observed.forensics?.rows[3]).toMatchObject({
+    event: 'item.updated',
+    data: { kind: 'command_execution' },
+  });
+  expect(observed.forensics?.rows[4]).toMatchObject({
+    event: 'item.updated',
+    data: {
+      kind: 'todo_list',
+      items: [{ completed: false, excerpt: 'check original …' }],
+    },
+  });
+  expect(observed.forensics?.coverage).toMatchObject({
+    excludedReasoningItems: 1,
+    excludedKnownItems: 1,
+    unsupportedEventTypes: 1,
+    unsupportedItemTypes: 1,
+    protocolFailures: 0,
+    transportFailures: 0,
+  });
+  expect(JSON.stringify(observed.forensics)).not.toMatch(
+    /PRIVATE|private-unrecognized/,
+  );
+});
+
+it('distinguishes incomplete, unavailable and complete projections', () => {
+  const complete = {
+    collected: true,
+    dropped: 0,
+    discardedInput: 0,
+    protocolFailures: 0,
+    transportFailures: 0,
+    terminalObserved: true,
+    stderrTruncated: false,
+  };
+  expect(forensicCoverage(complete)).toBe('projection-complete');
+  expect(forensicCoverage({ ...complete, collected: false })).toBe(
+    'unavailable',
+  );
+  for (const fault of [
+    { dropped: 1 },
+    { discardedInput: 1 },
+    { protocolFailures: 1 },
+    { transportFailures: 1 },
+    { terminalObserved: false },
+    { stderrTruncated: true },
+  ]) {
+    expect(forensicCoverage({ ...complete, ...fault })).toBe('incomplete');
+  }
+});
+
+it('counts discarded lines separately from malformed JSON and stream failures', async () => {
+  const result = await observeExperiment(
+    [...events(...start), null, null, '{"item":', ...events(finish)],
+    true,
+    workspace,
+  );
+  expect(result.forensics?.coverage).toMatchObject({
+    discardedInput: 2,
+    protocolFailures: 2,
+    transportFailures: 0,
+  });
+  expect(result.diagnostics.outputInvalid).toBe(true);
+});
+
+it('rejects a truncated, modified, oversized or misbound forensic artifact', () => {
+  const scope = {
+    attemptId: 'attempt',
+    planDigest: 'plan',
+    workspaceDigest: 'workspace',
+  };
+  const audit = sha256('audit');
+  const trace = forensicChain(scope, [
+    { event: 'runner.started' },
+    { event: 'runner.closed', auditDigest: audit },
+  ]);
+  const body = Buffer.from(JSON.stringify(trace));
+  const valid = (candidate: Buffer) =>
+    verifyForensicArtifact(candidate, scope, sha256(body), audit);
+  expect(valid(body)).toBe(true);
+  expect(valid(body.subarray(0, -1))).toBe(false);
+  expect(valid(Buffer.alloc(forensicArtifactLimit + 1))).toBe(false);
+  expect(
+    verifyForensicArtifact(
+      body,
+      { ...scope, workspaceDigest: 'foreign' },
+      sha256(body),
+      audit,
+    ),
+  ).toBe(false);
+  expect(
+    verifyForensicArtifact(
+      body,
+      { ...scope, planDigest: 'foreign' },
+      sha256(body),
+      audit,
+    ),
+  ).toBe(false);
+  expect(
+    verifyForensicArtifact(body, scope, sha256(body), sha256('other audit')),
+  ).toBe(false);
+  trace.entries.shift();
+  const tampered = Buffer.from(JSON.stringify(trace));
+  expect(verifyForensicArtifact(tampered, scope, sha256(tampered), audit)).toBe(
+    false,
+  );
+});
+
+it('rejects progress payloads exceeding byte, row or occurrence limits', () => {
+  expect(semanticFacts('[progress] compile\n'.repeat(4097))).toBeUndefined();
+  expect(semanticFacts('[progress] compile | total=65537')).toBeUndefined();
+  expect(
+    semanticFacts('[progress] compile | total=65536\n[progress] finalize'),
+  ).toBeUndefined();
+  expect(semanticFacts('[progress] compile | total=65536')?.total).toBe(65536);
+  expect(semanticFacts(' '.repeat(65537))).toBeUndefined();
 });

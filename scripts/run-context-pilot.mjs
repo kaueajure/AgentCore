@@ -17,7 +17,10 @@ import { semanticFacts } from '../dist/context/semantic.js';
 import { explicitProgress } from '../dist/context/strategy.js';
 import {
   forensicChain,
-  verifyForensicChain,
+  forensicArtifactLimit,
+  forensicCoverage,
+  projectionComplete,
+  verifyForensicArtifact,
 } from '../dist/context/forensic-chain.js';
 import {
   codexDiagnostics,
@@ -42,6 +45,7 @@ import {
   launchHost,
   launchProtocol,
   launchState,
+  recoveryBlockReason,
   pilotReservation,
   administrativeProof,
 } from './context-pilot-launch.mjs';
@@ -140,14 +144,21 @@ const forensicScope = (record) => ({
   workspaceDigest: record.workspaceDigest,
 });
 function validateForensics(vault, result) {
-  if (!result.forensicsDigest) return;
-  const body = read(join(vault, 'forensics.json'), 2 * 1024 * 1024);
-  const trace = JSON.parse(body.toString('utf8'));
+  if (!result.forensicsDigest) {
+    check(
+      !['complete', projectionComplete].includes(result.forensicStatus),
+      'Missing forensic trace digest.',
+    );
+    return;
+  }
+  const body = read(join(vault, 'forensics.json'), forensicArtifactLimit);
   check(
-    sha256(body) === result.forensicsDigest &&
-      verifyForensicChain(trace, forensicScope(result)) &&
-      trace.entries.at(-1)?.event?.auditDigest ===
-        sha256(JSON.stringify(result.audit)),
+    verifyForensicArtifact(
+      body,
+      forensicScope(result),
+      result.forensicsDigest,
+      sha256(JSON.stringify(result.audit)),
+    ),
     'Invalid forensic trace for this attempt.',
   );
 }
@@ -464,22 +475,8 @@ if (operation === 'preflight') {
         'The previous administrative confirmation does not match this attempt.',
       );
     } else {
-      check(
-        state.runner === 'ended',
-        'The runner is still active or its process state is unknown.',
-      );
-      check(
-        !['started', 'occupied'].includes(state.launch),
-        'The recorded Codex child is still active or its PID was reused.',
-      );
-      check(
-        state.launch !== 'inconsistent',
-        'The Codex launch journal is inconsistent. The reservation was retained.',
-      );
-      check(
-        state.launch === 'ended' || state.launch === 'pending',
-        'The Codex launch state is unknown. The attempt and reservation were retained.',
-      );
+      const blocked = recoveryBlockReason(state);
+      check(!blocked, blocked);
     }
     if (terminal?.nlink === 1) {
       const existing = json(resultPath);
@@ -524,6 +521,9 @@ if (operation === 'preflight') {
         recoveredAt: new Date().toISOString(),
         runnerCompleted: false,
         launchState: state.launch,
+        ...(pending.semanticContract === 'progress-v2'
+          ? { forensicStatus: 'unavailable' }
+          : {}),
         ...(administrativeRecovery ? { administrativeRecovery } : {}),
         ...candidateFacts(attempt.workspace, plan.inputDigest),
       };
@@ -790,6 +790,15 @@ if (operation === 'preflight') {
   let forensicsDigest;
   if (semanticV2) {
     try {
+      const coverage = forensicCoverage({
+        collected: Boolean(forensics),
+        dropped: forensics?.dropped ?? 0,
+        discardedInput: forensics?.coverage.discardedInput ?? 0,
+        protocolFailures: forensics?.coverage.protocolFailures ?? 0,
+        transportFailures: forensics?.coverage.transportFailures ?? 0,
+        terminalObserved: observation.diagnostics?.modelFinished != null,
+        stderrTruncated: observation.stderr?.truncated ?? false,
+      });
       const incidents = [...(forensics?.incidents ?? [])];
       const failure = !observed || observed.exitCode !== 0 || observed.timedOut;
       const terminal = {
@@ -816,27 +825,23 @@ if (operation === 'preflight') {
           event: 'incident-summary',
           incidents,
           dropped: forensics?.dropped ?? null,
+          coverage: forensics?.coverage ?? null,
+          status: coverage,
         },
         terminal,
       ]);
       const path = join(attempt.vault, 'forensics.json');
       store(path, trace);
-      forensicsDigest = sha256(read(path, 2 * 1024 * 1024));
-      forensicStatus =
-        forensics &&
-        forensics.dropped === 0 &&
-        !observation.diagnostics?.outputInvalid &&
-        !observation.stderr?.truncated
-          ? 'complete'
-          : 'incomplete';
-      if (observation.tools && forensicStatus === 'complete')
+      forensicsDigest = sha256(read(path, forensicArtifactLimit));
+      forensicStatus = coverage;
+      if (observation.tools && forensicStatus === projectionComplete)
         observation.tools.errors = incidents.length;
     } catch {
       process.stderr.write(
         'The forensic trace could not be stored. This trial is ineligible.\n',
       );
     }
-    if (observation.tools && forensicStatus !== 'complete')
+    if (observation.tools && forensicStatus !== projectionComplete)
       observation.tools.errors = null;
   }
   const record = {

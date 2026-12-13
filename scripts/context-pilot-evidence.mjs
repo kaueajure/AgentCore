@@ -1,3 +1,5 @@
+import { projectionComplete } from '../dist/context/forensic-chain.js';
+
 const unknown = 'unknown';
 const outcome = (value) => value ?? unknown;
 
@@ -18,6 +20,9 @@ export function assessAttempt({
   attemptedOriginal,
 }) {
   const semanticV2 = semanticContract === 'progress-v2';
+  const completeProjection = [projectionComplete, 'complete'].includes(
+    forensicStatus,
+  );
   const progress = observed?.progress;
   const progressAudit = audit?.filter(
     (record) => record?.tool === 'agentcore_read_progress',
@@ -126,7 +131,7 @@ export function assessAttempt({
   const noOriginal = requestedOriginal
     ? false
     : originalRequests === 0 &&
-        forensicStatus === 'complete' &&
+        completeProjection &&
         progress?.progressAttempted === clientCalls?.length &&
         digestsMatch === true
       ? true
@@ -182,9 +187,7 @@ export function assessAttempt({
     cleanClientExit: observed
       ? observed.exitCode === 0 && !observed.timedOut
       : unknown,
-    ...(semanticV2
-      ? { forensicTraceComplete: forensicStatus === 'complete' }
-      : {}),
+    ...(semanticV2 ? { forensicTraceComplete: completeProjection } : {}),
   };
   if (semanticV2) {
     delete requirements.interpretationPassed;

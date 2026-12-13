@@ -153,7 +153,7 @@ process.stdout.write(
 const v2 = {
   ...clone(base),
   semanticContract: 'progress-v2',
-  forensicStatus: 'complete',
+  forensicStatus: 'projection-complete',
   attemptedOriginal: false,
 };
 const facts = {
@@ -172,6 +172,12 @@ assert.deepEqual(assessAttempt(v2).indicators, {
   taskSuccess: true,
   experimentalEligibility: true,
 });
+for (const forensicStatus of ['incomplete', 'unavailable']) {
+  const assessment = assessAttempt({ ...v2, forensicStatus });
+  assert.equal(assessment.indicators.deliverySuccess, true);
+  assert.equal(assessment.indicators.compactOnlySuccess, 'unknown');
+  assert.equal(assessment.indicators.experimentalEligibility, false);
+}
 const recovery = clone(v2);
 recovery.observed.progress.progressAttempted++;
 recovery.observed.progress.progressCalls.push({ digest: 'original' });

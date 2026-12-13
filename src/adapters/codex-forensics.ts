@@ -18,6 +18,7 @@ const fields = z.object({
   error: z.unknown().optional(),
   message: z.unknown().optional(),
   text: z.string().optional(),
+  phase: z.unknown().optional(),
   result: z.unknown().optional(),
   arguments: z.unknown().optional(),
   exit_code: z.int().nullable().optional(),
@@ -78,6 +79,15 @@ export function createCodexForensics(workspace: string) {
   let ordinal = 0;
   let remainingBytes = 384 * 1024;
   let dropped = 0;
+  const coverage = {
+    excludedReasoningItems: 0,
+    excludedKnownItems: 0,
+    unsupportedEventTypes: 0,
+    unsupportedItemTypes: 0,
+    discardedInput: 0,
+    protocolFailures: 0,
+    transportFailures: 0,
+  };
   function record(event: string, data: object = {}) {
     const row = {
       ordinal: ++ordinal,
@@ -107,55 +117,117 @@ export function createCodexForensics(workspace: string) {
     failures.push({ ordinal: observation, kind, fatal, keys });
   }
   function protocolFailure() {
+    coverage.protocolFailures++;
     failure(record('protocol.invalid-event'), 'protocol', false);
+  }
+  function discardInput() {
+    coverage.discardedInput++;
+    if (coverage.discardedInput === 1) protocolFailure();
   }
   function projectionFailure() {
     dropped++;
+    coverage.protocolFailures++;
     failure(record('protocol.unprojected-event'), 'protocol', false);
   }
   function transportFailure() {
+    coverage.transportFailures++;
     failure(record('transport.stream-failed'), 'transport', true);
   }
   function add(raw: unknown) {
-    const event = fields.extend({ item: z.unknown().optional() }).parse(raw);
+    const { type } = z.object({ type: z.string() }).parse(raw);
     if (
-      event.type === 'thread.started' ||
-      event.type === 'turn.started' ||
-      event.type === 'turn.completed'
+      type === 'thread.started' ||
+      type === 'turn.started' ||
+      type === 'turn.completed'
     ) {
-      record(event.type);
+      record(type);
       return;
     }
-    if (event.type === 'turn.failed' || event.type === 'error') {
-      noteFailure(event.type, event, event.type === 'turn.failed');
+    if (type === 'turn.failed' || type === 'error') {
+      noteFailure(type, fields.parse(raw), type === 'turn.failed');
       return;
     }
-    if (event.type !== 'item.started' && event.type !== 'item.completed')
+    if (
+      type !== 'item.started' &&
+      type !== 'item.completed' &&
+      type !== 'item.updated'
+    ) {
+      coverage.unsupportedEventTypes++;
       return;
-    const item = fields.parse(event.item);
+    }
+    const itemPayload = z
+      .object({ item: z.object({ type: z.string() }) })
+      .parse(raw).item;
+    if (itemPayload.type === 'reasoning') {
+      coverage.excludedReasoningItems++;
+      return;
+    }
+    if (itemPayload.type === 'todo_list') {
+      const todo = fields
+        .extend({
+          items: z
+            .array(z.object({ text: z.string(), completed: z.boolean() }))
+            .max(16),
+        })
+        .parse((raw as { item: unknown }).item);
+      record(type, {
+        callId: identifier(todo.id),
+        kind: 'todo_list',
+        items: todo.items.map(({ text, completed }) => ({
+          excerpt: publicMessage(text),
+          completed,
+        })),
+      });
+      return;
+    }
+    if (itemPayload.type === 'plan') {
+      coverage.excludedKnownItems++;
+      return;
+    }
+    if (
+      !knownTools.has(itemPayload.type) &&
+      itemPayload.type !== 'agent_message' &&
+      itemPayload.type !== 'error'
+    ) {
+      coverage.unsupportedItemTypes++;
+      return;
+    }
+    const item = fields.parse((raw as { item: unknown }).item);
     const callId = identifier(item.id);
-    if (item.type === 'agent_message' && event.type === 'item.completed') {
+    if (item.type === 'agent_message') {
       const message = item.text ?? '';
       let answer;
       try {
-        const parsed: unknown = JSON.parse(message);
+        const parsed: unknown =
+          type === 'item.completed' ? JSON.parse(message) : null;
         answer =
           semanticAnswer.safeParse(parsed).data ??
           legacyAnswer.safeParse(parsed).data;
       } catch {
         /* Intermediate public message. */
       }
-      record('agent.public-message', {
-        callId,
-        ...(answer ? { answer } : { excerpt: publicMessage(message) }),
-      });
+      record(
+        type === 'item.completed'
+          ? 'agent.public-message'
+          : type === 'item.updated'
+            ? 'agent.public-message-update'
+            : 'agent.public-message-started',
+        {
+          callId,
+          phase:
+            item.phase === 'commentary' || item.phase === 'final_answer'
+              ? item.phase
+              : null,
+          ...(answer ? { answer } : { excerpt: publicMessage(message) }),
+        },
+      );
       return;
     }
-    if (item.type === 'error' && event.type === 'item.completed') {
-      noteFailure('item.error', item, false);
+    if (item.type === 'error') {
+      if (type === 'item.completed') noteFailure('item.error', item, false);
+      else record(type, { callId, kind: 'error' });
       return;
     }
-    if (!knownTools.has(item.type)) return;
     const failed =
       item.status === 'failed' ||
       item.error != null ||
@@ -170,17 +242,20 @@ export function createCodexForensics(workspace: string) {
         view: z.enum(['default', 'original']).optional(),
       })
       .safeParse(item.arguments);
-    const response = z
-      .object({
-        content: z
-          .array(z.object({ type: z.literal('text'), text: z.string() }))
-          .length(1),
-        isError: z.boolean().optional(),
-      })
-      .safeParse(item.result);
-    const body = response.data?.content[0]?.text;
+    const response =
+      type === 'item.completed'
+        ? z
+            .object({
+              content: z
+                .array(z.object({ type: z.literal('text'), text: z.string() }))
+                .length(1),
+              isError: z.boolean().optional(),
+            })
+            .safeParse(item.result).data
+        : undefined;
+    const body = response?.content[0]?.text;
     let approvedBody;
-    if (isProgress && body && response.data?.isError !== true) {
+    if (isProgress && body && response?.isError !== true) {
       try {
         const capture = captureSchema.safeParse(JSON.parse(body));
         if (
@@ -194,7 +269,7 @@ export function createCodexForensics(workspace: string) {
         /* Persist only the digest when a body is outside the pilot grammar. */
       }
     }
-    const row = record(event.type, {
+    const row = record(type, {
       callId,
       kind: item.type,
       status:
@@ -224,15 +299,12 @@ export function createCodexForensics(workspace: string) {
                 : {
                     digest: sha256(body),
                     body: approvedBody ?? null,
-                    toolError: response.data?.isError === true,
+                    toolError: response?.isError === true,
                   },
           }
         : {}),
     });
-    if (
-      event.type === 'item.completed' &&
-      (failed || response.data?.isError === true)
-    )
+    if (type === 'item.completed' && (failed || response?.isError === true))
       noteFailure('tool.error', item, false, callId, row);
   }
   function noteFailure(
@@ -314,7 +386,19 @@ export function createCodexForensics(workspace: string) {
             : 'unknown',
       };
     });
-    return { rows, incidents, dropped };
+    return {
+      rows,
+      incidents,
+      dropped,
+      coverage,
+    };
   }
-  return { add, finish, protocolFailure, projectionFailure, transportFailure };
+  return {
+    add,
+    finish,
+    protocolFailure,
+    projectionFailure,
+    transportFailure,
+    discardInput,
+  };
 }

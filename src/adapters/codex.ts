@@ -104,6 +104,7 @@ const item = z.object({
   exit_code: z.number().nullable().optional(),
   result: z.unknown().optional(),
   text: z.string().optional(),
+  phase: z.unknown().optional(),
 });
 const toolKinds = new Set([
   'command_execution',
@@ -192,7 +193,7 @@ export async function observeExperiment(
   try {
     for await (const line of lines) {
       if (line === null || ++events > 32768) {
-        if (!invalid) forensic?.protocolFailure();
+        forensic?.discardInput();
         invalid = true;
         continue;
       }
@@ -227,7 +228,8 @@ export async function observeExperiment(
           if (
             observeProgress &&
             event.type === 'item.completed' &&
-            observed.type === 'agent_message'
+            observed.type === 'agent_message' &&
+            observed.phase !== 'commentary'
           ) {
             interpretationObserved = true;
             interpretationFollowsResponse = forensic
