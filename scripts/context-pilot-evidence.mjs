@@ -52,8 +52,7 @@ export function assessAttempt({
   const modelCompleted = outcome(
     progress && observed.diagnostics.modelFinished,
   );
-  const callsObserved =
-    progress && (progress.progressAttempted > 0 || clientCalls.length > 0);
+  const callsObserved = progress && progress.progressAttempted > 0;
   const completeClientTrace = Boolean(progress && modelCompleted !== unknown);
   const verificationPerformed =
     verification?.performed === true &&
@@ -82,12 +81,10 @@ export function assessAttempt({
     mcpCalled: callsObserved
       ? true
       : completeClientTrace
-        ? calls?.length
+        ? calls?.length || clientCalls.length
           ? 'conflicting'
           : false
-        : calls?.length
-          ? true
-          : unknown,
+        : unknown,
     mcpResponseReceived: outcome(
       clientCalls?.some(({ digest }) => digest !== null)
         ? true

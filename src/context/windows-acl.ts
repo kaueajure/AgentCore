@@ -1,17 +1,23 @@
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { containsPath } from './capture.js';
 
 const policy = String.raw`
 $ErrorActionPreference = 'Stop'
 $stage = 'read-input'
+$index = -1
+$ownerClass = 'unchecked'
 try {
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $stage = 'resolve-token-sids'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$token = [Security.Principal.WindowsIdentity]::GetCurrent()
+$identity = $token.User
 $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
 $allowed = @($identity.Value, $system.Value | Select-Object -Unique)
 $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
 if ($request.initialize) {
+  $index = 0
   $stage = 'inspect-new-root'
   $root = Get-Item -LiteralPath $request.paths[0] -Force
   if (!$root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unusable root' }
@@ -28,17 +34,18 @@ if ($request.initialize) {
   $stage = 'apply-root-acl'
   $root.SetAccessControl($acl)
 }
-foreach ($path in $request.paths) {
+for ($index = 0; $index -lt $request.paths.Count; $index++) {
+  $path = $request.paths[$index]
+  $ownerClass = 'unchecked'
   $stage = 'inspect-path'
   $item = Get-Item -LiteralPath $path -Force
   if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected path' }
   $stage = 'read-acl'
   $acl = $item.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner, Access')
-  $stage = 'verify-owner'
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.Value) { throw 'Unexpected owner' }
   $stage = 'verify-inheritance'
-  $isRoot = $request.protectedRoot -and $path -eq $request.paths[0]
+  $isRoot = $request.protectedRoot -and $index -eq 0
   if ($isRoot -and !$acl.AreAccessRulesProtected) { throw 'Inherited root ACL' }
+  if ($request.inherited -and !$isRoot -and $acl.AreAccessRulesProtected) { throw 'Protected child ACL' }
   $stage = 'verify-access-rules'
   $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
   if ($rules.Count -ne $allowed.Count) { throw 'Unexpected ACL entries' }
@@ -48,26 +55,50 @@ foreach ($path in $request.paths) {
     if ($sid -notin $allowed -or $sid -in $seen -or
         $rule.AccessControlType -ne 'Allow' -or $rule.FileSystemRights -ne 'FullControl' -or
         $rule.PropagationFlags -ne 'None' -or ($isRoot -and $rule.IsInherited) -or
-        ($item.PSIsContainer -and $rule.InheritanceFlags -ne $inherit)) { throw 'Unexpected access rule' }
+        ($request.inherited -and !$isRoot -and !$rule.IsInherited) -or
+        ($item.PSIsContainer -and $rule.InheritanceFlags -ne $inherit) -or
+        (!$item.PSIsContainer -and $rule.InheritanceFlags -ne 'None')) { throw 'Unexpected access rule' }
     $seen += $sid
+  }
+  $stage = 'verify-owner'
+  $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+  if ($owner.Value -ne $identity.Value) {
+    $ownerClass = if ($owner.Value -eq $token.Owner.Value) { 'token-default' } else { 'other' }
+    if (!$request.seal -or $isRoot -or $ownerClass -ne 'token-default') { throw 'Unexpected owner' }
+    $stage = 'set-child-owner'
+    $beforeDacl = $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]'Access')
+    $ownerOnly = $item.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner')
+    $ownerOnly.SetOwner($identity)
+    $item.SetAccessControl($ownerOnly)
+    $stage = 'verify-child-owner'
+    $secured = $item.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner, Access')
+    if ($secured.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.Value) { throw 'Owner update did not persist' }
+    $stage = 'verify-child-dacl'
+    if ($secured.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]'Access') -cne $beforeDacl) { throw 'Owner update changed the DACL' }
+    if ($request.trace) { [Console]::Out.WriteLine(('owner-normalized object[{0}] token-default' -f $index)) }
   }
 }
 } catch {
   $failure = $_.Exception
   while ($failure.InnerException) { $failure = $failure.InnerException }
-  [Console]::Error.WriteLine(('AGENTCORE_ACL {0} {1} {2}' -f $stage, $failure.GetType().FullName, $failure.HResult))
+  [Console]::Error.WriteLine(('AGENTCORE_ACL {0} {1} {2} {3} {4}' -f $index, $stage, $ownerClass, $failure.GetType().FullName, $failure.HResult))
   exit 1
 }
 `;
 
 function applyPolicy(
   paths: string[],
-  initialize = false,
-  protectedRoot = false,
+  options: {
+    initialize?: boolean;
+    protectedRoot?: boolean;
+    inherited?: boolean;
+    seal?: boolean;
+    trace?: boolean;
+  },
 ) {
   if (process.platform !== 'win32') return;
   try {
-    execFileSync(
+    const diagnostics = execFileSync(
       join(
         process.env.SystemRoot ?? 'C:\\Windows',
         'System32',
@@ -82,7 +113,7 @@ function applyPolicy(
         Buffer.from(policy, 'utf16le').toString('base64'),
       ],
       {
-        input: JSON.stringify({ paths, initialize, protectedRoot }).replace(
+        input: JSON.stringify({ paths, ...options }).replace(
           /[^ -~]/g,
           (character) =>
             '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
@@ -93,14 +124,15 @@ function applyPolicy(
         windowsHide: true,
       },
     );
+    if (options.trace) process.stdout.write(diagnostics);
   } catch (error) {
     const info = error as { stderr?: Buffer; code?: string; status?: number };
     const detail =
-      /(?:^|\n)AGENTCORE_ACL ([a-z-]+) ([A-Za-z0-9_.+]+) (-?\d+)\r?(?:\n|$)/.exec(
+      /(?:^|\n)AGENTCORE_ACL (-?\d+) ([a-z-]+) ([a-z-]+) ([A-Za-z0-9_.+]+) (-?\d+)\r?(?:\n|$)/.exec(
         info.stderr?.toString('utf8') ?? '',
       );
     const reason = detail
-      ? `${detail[1]} (${detail[2]}, HRESULT ${detail[3]})`
+      ? `${detail[2]} for object[${detail[1]}] (${detail[3]}, ${detail[4]}, HRESULT ${detail[5]})`
       : info.code === 'ETIMEDOUT'
         ? 'PowerShell timed out'
         : `PowerShell diagnostics unavailable (exit ${info.status ?? 'unknown'})`;
@@ -113,9 +145,41 @@ function applyPolicy(
 }
 
 export function protectNewPilotDirectory(directory: string) {
-  applyPolicy([directory], true, true);
+  applyPolicy([directory], { initialize: true, protectedRoot: true });
 }
 
 export function verifyPilotAccess(paths: string[], protectedRoot = false) {
-  applyPolicy(paths, false, protectedRoot);
+  checkWindowsLocations(paths);
+  applyPolicy(paths, { protectedRoot, inherited: protectedRoot });
+}
+
+function checkWindowsLocations(paths: string[], root?: string) {
+  if (process.platform !== 'win32') return;
+  for (const [index, path] of paths.entries()) {
+    let valid = false;
+    try {
+      valid =
+        (!root || index === 0 || (root !== path && containsPath(root, path))) &&
+        realpathSync.native(path).toLowerCase() === resolve(path).toLowerCase();
+    } catch {
+      /* The index identifies the object without revealing its path. */
+    }
+    if (!valid)
+      throw new Error(`Invalid protected location for object[${index}].`);
+  }
+}
+
+/** Apply ownership only to objects freshly created under an already protected root. */
+export function sealNewPilotArtifacts(
+  root: string,
+  paths: string[],
+  trace = false,
+) {
+  checkWindowsLocations([root, ...paths], root);
+  applyPolicy([root, ...paths], {
+    protectedRoot: true,
+    inherited: true,
+    seal: true,
+    trace,
+  });
 }

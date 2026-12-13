@@ -1,5 +1,13 @@
 # Progress
 
+## V4 ownership and recovery audit
+
+- [GitHub Actions run 49065913834](https://github.com/kaueajure/AgentCore/actions/runs/49065913834) tested `93f5f2a`. Linux and macOS passed both Node slots. Both Windows Server 2025 jobs failed at the final preparation batch's owner check. The previous diagnostics omitted the failing object index. The V3 code explicitly assigned the root owner but relied on default ownership for children. Windows DACL inheritance and token default ownership are separate. The corrected flow verifies the exact inherited DACL before assigning ownership on newly created artifacts and rechecks the owner and DACL afterward. Its logs report object indexes and token-default classification without personal identifiers. The old run cannot establish the exact failing child or its owner class. [Windows ownership rules](https://learn.microsoft.com/en-us/windows/win32/secauthz/owner-of-a-new-object)
+- The conventional context suite runs the native verifier without Codex for unchanged, passing, failing and missing candidates, and checks digest drift, duplicate and mismatched verdicts, and verifier infrastructure failure. Model and MCP assertions remain independent. A response without call evidence does not establish a call.
+- The launch journal distinguishes inconsistent records, unknown state and occupied PIDs. The SQLite gate is tested with concurrent processes and identity-scoped release. Administrative recovery requires explicit confirmation, ownership of the reservation and independent OS proof. Historic journals are kept and no turn is retried. [Pilot procedure](docs/live-benchmark.md#paired-progress-pilot)
+- Windows local validation passed clean install, typecheck, lint, formatting, build, native verifier calibration, package smoke and `git diff --check`. Vitest passed 100 tests with one platform skip on both Node 24.15.0 and 24.22.1 when run in sequence. The context suite passed without Codex on Node 24.22.1 and with an offline Codex CLI 0.177.3 sandbox preflight on Node 24.15.0. The local Windows token default owner matched its user SID, so the elevated token-default ownership branch still needs hosted evidence.
+- A hosted run on a revision containing this patch remains required for V4 acceptance. The historical failures remain in place. No provider model run occurred.
+
 ## Experimental integrity and Windows CI audit
 
 - [GitHub Actions run 49064236530](https://github.com/kaueajure/AgentCore/actions/runs/49064236530) tested commit `27cf65f`. Both Linux and both macOS jobs passed. Both Windows Server 2025 jobs failed at `protectNewPilotDirectory` for Node 24.15.0 and 24.x. The original error omitted the PowerShell exception, so the hosted root cause is unconfirmed.

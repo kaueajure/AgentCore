@@ -120,13 +120,15 @@ If the runner, evidence code or launch protocol has changed since preflight, pre
 
 ```sh
 node scripts/run-context-pilot.mjs run NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT --authorize-live
-node scripts/run-context-pilot.mjs verify NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT --reviewed-candidate
-node scripts/run-context-pilot.mjs show NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT
+node scripts/run-context-pilot.mjs verify NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_NODE_PATH ATTEMPT --reviewed-candidate
+node scripts/run-context-pilot.mjs show NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_NODE_PATH ATTEMPT
 ```
 
-If a runner exits without a terminal result, use `node scripts/run-context-pilot.mjs recover NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT`. Use `show` to inspect the launch state before recovery. Before spawning, the runner reserves one launch slot per local operator and persists a launch intent. After spawning, it records the child PID before supplying the prompt. The runner releases the reservation after recording child termination and publishing the result. Recovery can close a pending launch that never reached intent or a confirmed ended process. An active process or an unknown launch state keeps the reservation across plans. A launch intent without a readable PID or termination record is unknown. A legacy start record without the current protocol also requires positive child or termination evidence. Recovery retains the original records and never starts a process or retries a turn.
+Verification uses the native Node verifier and its recorded identity, task suite and candidate digest. It does not use the model executable. The accepted positional path can be the current Node executable for `verify`, `show` and recovery. Repeated verification preserves the existing verdict. The runner rejects a verdict that belongs to a different attempt or candidate.
 
-The reservation is stored separately in `~/.agentcore-context-pilot/launch.sqlite`. It covers launches through this paired runner for the same local operator. An ambiguous reservation has no automatic timeout or force-release command. Preserve failed, interrupted and unresolved attempts in the scheduled-attempt denominator.
+If a runner exits without a terminal result, use `node scripts/run-context-pilot.mjs recover NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_NODE_PATH ATTEMPT`. Use `show` to inspect the process and journal state. The runner reserves one slot per local operator before spawn, persists the launch intent and records the child PID before supplying the prompt. Recovery can close a pending launch or a confirmed ended process. An occupied PID may be reused and therefore blocks automatic recovery unless the journal records closure of the original child. An unreadable or contradictory journal and a kill probe that cannot establish absence also block automatic recovery. Recovery retains the original records and never retries a turn.
+
+The reservation lives in `~/.agentcore-context-pilot/launch.sqlite` and covers this runner for the same operator on the local host. An ambiguous reservation has no automatic expiry. Administrative recovery requires the selected attempt to own the reservation, explicit operator confirmation and independent OS evidence. On Windows the recorded launcher must have exited and the OS must report no process with the recorded executable basename. On Linux and macOS a different local boot identifier can supply proof. Inconsistent records and systems without usable proof keep their reservation. Use `node scripts/run-context-pilot.mjs recover-admin NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_NODE_PATH ATTEMPT --confirm-no-active-codex` only after investigating an abandoned attempt. Preserve failed, interrupted and unresolved attempts in the denominator.
 
 | Evidence | Criterion |
 | --- | --- |

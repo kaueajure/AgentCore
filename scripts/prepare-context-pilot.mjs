@@ -15,7 +15,7 @@ import { isModelIdentifier } from '../dist/adapters/codex-diagnostics.js';
 import { readLocalFile } from '../dist/installation/files.js';
 import {
   protectNewPilotDirectory,
-  verifyPilotAccess,
+  sealNewPilotArtifacts,
 } from '../dist/context/windows-acl.js';
 
 const cli = process.argv.slice(2);
@@ -140,6 +140,8 @@ for (let block = 1; block <= Number(repetitions); block++) {
           'build-capture.json',
           '--context-vault',
           vault,
+          '--context-pilot-root',
+          root,
           '--context-sha256',
           captureDigest,
           '--context-mode',
@@ -175,14 +177,18 @@ writeFileSync(
   ) + '\n',
   { flag: 'wx', mode: 0o600 },
 );
-verifyPilotAccess(
+sealNewPilotArtifacts(
+  root,
   [
-    root,
     vaultRoot,
-    ...attempts.flatMap(({ vault, capture }) => [
+    join(root, 'plan.json'),
+    join(root, 'prompt.txt'),
+    ...attempts.flatMap(({ vault, capture, workspace }) => [
       vault,
       capture,
       join(vault, 'project.sha256'),
+      workspace,
+      join(workspace, 'solution.mjs'),
     ]),
   ],
   true,

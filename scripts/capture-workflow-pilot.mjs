@@ -12,7 +12,7 @@ import {
 } from '../dist/context/capture.js';
 import {
   protectNewPilotDirectory,
-  verifyPilotAccess,
+  sealNewPilotArtifacts,
 } from '../dist/context/windows-acl.js';
 import { readLocalFile } from '../dist/installation/files.js';
 
@@ -101,5 +101,5 @@ writeFileSync(provenanceFile, JSON.stringify(provenance, null, 2) + '\n', {
   flag: 'wx',
   mode: 0o600,
 });
-verifyPilotAccess([directory, file, provenanceFile], true);
+sealNewPilotArtifacts(directory, [file, provenanceFile]);
 process.stdout.write(JSON.stringify(provenance) + '\n');

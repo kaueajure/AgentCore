@@ -52,6 +52,7 @@ export function createProgressReader(
   mode: ContextMode,
   expectedDigest?: string,
   vaultDirectory?: string,
+  pilotRoot?: string,
 ) {
   const connectionId = randomUUID();
   let count = 0;
@@ -60,6 +61,8 @@ export function createProgressReader(
   let originalDigest: string | undefined;
   let vault: ReturnType<typeof openContextVault> | undefined;
   try {
+    if (pilotRoot && !vaultDirectory)
+      throw new Error('Protected pilot storage requires a vault.');
     if (vaultDirectory !== undefined)
       vault = openContextVault(
         root,
@@ -67,6 +70,7 @@ export function createProgressReader(
         file,
         expectedDigest,
         connectionId,
+        pilotRoot,
       );
     const requested = vault?.file ?? resolve(root, file);
     const path = realpathSync.native(requested);

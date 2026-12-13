@@ -124,6 +124,14 @@ const missingAudit = clone(base);
 missingAudit.audit = null;
 assert.equal(assessAttempt(missingAudit).states.mcpCalled, true);
 assert.equal(assessAttempt(missingAudit).states.mcpResponseReceived, true);
+const responseWithoutCall = clone(base);
+responseWithoutCall.observed.progress.progressAttempted = 0;
+responseWithoutCall.observed.diagnostics.modelFinished = null;
+assert.equal(assessAttempt(responseWithoutCall).states.mcpCalled, 'unknown');
+assert.equal(
+  assessAttempt(responseWithoutCall).states.mcpResponseReceived,
+  true,
+);
 const restored = clone(base);
 restored.audit.push({
   ...common,

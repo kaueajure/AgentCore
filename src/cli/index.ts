@@ -197,6 +197,10 @@ export async function runCli(
       'Read the approved capture from a project-bound external vault',
     )
     .option(
+      '--context-pilot-root <directory>',
+      'Require protected pilot storage for context results',
+    )
+    .option(
       '--context-sha256 <hex>',
       'Pin the approved capture digest',
       (value: string) => {
@@ -225,6 +229,7 @@ export async function runCli(
           contextMode: 'identity' | 'progress';
           contextSha256?: string;
           contextVault?: string;
+          contextPilotRoot?: string;
         },
       ) => {
         try {

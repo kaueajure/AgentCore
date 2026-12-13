@@ -10,11 +10,12 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { sha256 } from '../dist/context/capture.js';
@@ -24,13 +25,16 @@ import {
 } from '../dist/cli/experiment-runtime.js';
 import {
   protectNewPilotDirectory,
+  sealNewPilotArtifacts,
   verifyPilotAccess,
 } from '../dist/context/windows-acl.js';
 import './check-context-evidence.mjs';
 import {
   launchProtocol,
+  launchHost,
   launchState,
   updateLaunchReservation,
+  administrativeProof,
 } from './context-pilot-launch.mjs';
 import { tasks } from '../benchmarks/native/tasks.mjs';
 
@@ -131,9 +135,16 @@ try {
     prepare(collected.sha256, '--real-workflow').stderr,
     /Real Workflow Pilot unavailable/,
   );
-  checked(prepare(collected.sha256));
+  const preparedOutput = checked(prepare(collected.sha256));
+  for (const line of preparedOutput.split(/\r?\n/))
+    if (/^owner-normalized object\[\d+\] token-default$/.test(line))
+      process.stdout.write(line + '\n');
   const planFile = join(plan, 'plan.json');
   const prepared = json(planFile);
+  const writeJournal = (file, value) => {
+    writeFileSync(file, JSON.stringify(value));
+    sealNewPilotArtifacts(plan, [file]);
+  };
   assert.equal(prepared.modality, 'mcp-semantic');
   assert.equal(prepared.efficiencyScope, 'unavailable');
   assert.equal(prepared.attempts.length, 4);
@@ -147,6 +158,38 @@ try {
     );
   }
   const first = prepared.attempts[0];
+  const request = (id, method, params) =>
+    JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
+  const replies = checked(
+    spawnSync(first.server.command, first.server.args, {
+      input:
+        request(1, 'initialize', { protocolVersion: '2025-11-25' }) +
+        request(2, 'tools/list', {}) +
+        request(3, 'tools/call', {
+          name: 'agentcore_read_progress',
+          arguments: { projectRoot: first.workspace },
+        }),
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 262144,
+      windowsHide: true,
+    }),
+  )
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line).result);
+  assert.ok(
+    replies[1].tools.some(({ name }) => name === 'agentcore_read_progress'),
+  );
+  assert.equal(
+    replies[2]._meta['agentcore/context'].originalDigest,
+    collected.sha256,
+  );
+  const audit = readdirSync(first.vault).find((name) =>
+    /^audit-.*\.jsonl$/.test(name),
+  );
+  assert.ok(audit);
+  verifyPilotAccess([plan, join(first.vault, audit)], true);
   const workflowDirectory = join(root, 'workflow');
   const workflow = JSON.parse(
     checked(
@@ -180,6 +223,42 @@ try {
     /does not qualify for progress filtering/,
   );
   if (process.platform === 'win32') {
+    const powershell = join(
+      process.env.SystemRoot,
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const tokenDiffers =
+      checked(
+        spawnSync(
+          powershell,
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '$id = [Security.Principal.WindowsIdentity]::GetCurrent(); [Console]::Write($id.Owner.Value -ne $id.User.Value)',
+          ],
+          { encoding: 'utf8', timeout: 10000 },
+        ),
+      ).trim() === 'True';
+    const fresh = join(plan, 'owner-fixture');
+    mkdirSync(fresh);
+    if (tokenDiffers) {
+      assert.throws(
+        () => verifyPilotAccess([plan, fresh], true),
+        /verify-owner for object\[1\] \(token-default/,
+      );
+    }
+    sealNewPilotArtifacts(plan, [fresh], true);
+    verifyPilotAccess([plan, fresh], true);
+    const alias = join(plan, 'redirected-fixture');
+    symlinkSync(fresh, alias, 'junction');
+    assert.throws(
+      () => sealNewPilotArtifacts(plan, [alias]),
+      /Invalid protected location for object\[1\]/,
+    );
     const privateDirectory = join(root, 'windows-acl');
     mkdirSync(privateDirectory);
     protectNewPilotDirectory(privateDirectory);
@@ -195,6 +274,10 @@ try {
     assert.throws(
       () => verifyPilotAccess([privateDirectory], true),
       /verify-access-rules/,
+    );
+    assert.throws(
+      () => sealNewPilotArtifacts(plan, [privateDirectory]),
+      /Invalid protected location/,
     );
     const inherited = join(root, 'windows-inherited');
     mkdirSync(inherited);
@@ -233,7 +316,16 @@ try {
   const modeName = `${first.block}-${first.mode}`;
   const markerFile = join(first.vault, 'started.json');
   const marker = {
-    ...(codex ? json(join(plan, 'preflight.json')) : {}),
+    platform: process.platform,
+    arch: process.arch,
+    nodeVersion: process.version,
+    inputDigest: prepared.inputDigest,
+    verifierDigest: sha256(
+      readFileSync(new URL('./check-native-pilot.mjs', import.meta.url)),
+    ),
+    taskSuiteDigest: sha256(
+      readFileSync(new URL('../benchmarks/native/tasks.mjs', import.meta.url)),
+    ),
     attempt: modeName,
     id: 'interrupted-fixture',
     planDigest: sha256(readFileSync(planFile)),
@@ -264,8 +356,88 @@ try {
       { child: { id: 'different-id', pid: 5 } },
       () => 'ended',
     ).launch,
+    'inconsistent',
+  );
+  const intent = {
+    id: marker.id,
+    state: 'launching',
+    ...launchHost(basename(process.execPath)),
+  };
+  const childRecord = { id: marker.id, pid: process.pid + 100 };
+  assert.equal(
+    launchState(marker, { intent }, () => 'ended').launch,
     'unknown',
   );
+  assert.equal(
+    launchState(marker, { intent, child: childRecord }, (pid) =>
+      pid === childRecord.pid ? 'started' : 'ended',
+    ).launch,
+    'started',
+  );
+  assert.equal(
+    launchState(marker, { intent, child: childRecord }, () => 'ended').launch,
+    'ended',
+  );
+  assert.equal(
+    launchState(
+      marker,
+      { intent, child: childRecord, closed: { id: marker.id, ended: true } },
+      (pid) => (pid === childRecord.pid ? 'started' : 'ended'),
+    ).launch,
+    'ended',
+  );
+  assert.equal(
+    administrativeProof(intent, { runner: 'ended', launch: 'started' }),
+    null,
+  );
+  assert.equal(
+    administrativeProof(intent, { runner: 'ended', launch: 'unknown' }),
+    null,
+  );
+  if (process.platform === 'win32') {
+    const unusedImage = launchHost('agentcore-no-process-fixture-72963.exe');
+    assert.equal(
+      administrativeProof(unusedImage, { runner: 'ended', launch: 'unknown' }),
+      'windows-executable-absent-after-runner-exit',
+    );
+  } else if (intent.bootIdentity) {
+    assert.equal(
+      administrativeProof(
+        { ...intent, bootIdentity: '00000000-0000-0000-0000-000000000000' },
+        { runner: 'ended', launch: 'unknown' },
+      ),
+      'different-local-boot',
+    );
+  }
+  const concurrentLock = join(root, 'concurrent.sqlite');
+  const launchModule = new URL('./context-pilot-launch.mjs', import.meta.url)
+    .href;
+  const claim = (id) => {
+    const worker = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {updateLaunchReservation} from ${JSON.stringify(launchModule)}; updateLaunchReservation(process.argv[1], process.argv[2], true);`,
+        concurrentLock,
+        id,
+      ],
+      { stdio: 'ignore', windowsHide: true },
+    );
+    return once(worker, 'close').then(([status]) => ({ status, id }));
+  };
+  const claims = await Promise.all([
+    claim('plan-a-attempt'),
+    claim('plan-b-attempt'),
+  ]);
+  assert.deepEqual(claims.map(({ status }) => status).sort(), [0, 1]);
+  const winner = claims.find(({ status }) => status === 0).id;
+  updateLaunchReservation(concurrentLock, 'wrong-owner', false);
+  assert.equal(
+    updateLaunchReservation(concurrentLock, winner, 'inspect'),
+    true,
+  );
+  updateLaunchReservation(concurrentLock, winner, false);
   const noPrompt = observeCodexProcess(
     process.execPath,
     ['-e', 'process.stdin.resume()'],
@@ -279,7 +451,7 @@ try {
   );
   await assert.rejects(noPrompt.evidence, /before supplying the prompt/);
   await noPrompt.closed;
-  writeFileSync(markerFile, JSON.stringify(marker));
+  writeJournal(markerFile, marker);
   const recover = () =>
     run('./run-context-pilot.mjs', [
       'recover',
@@ -294,11 +466,11 @@ try {
   });
   assert.equal(ended.status, 0);
   marker.runnerPid = ended.pid;
-  writeFileSync(markerFile, JSON.stringify(marker));
-  writeFileSync(
-    join(first.vault, 'launch.json'),
-    JSON.stringify({ id: marker.id, state: 'launching' }),
-  );
+  writeJournal(markerFile, marker);
+  writeJournal(join(first.vault, 'launch.json'), {
+    id: marker.id,
+    state: 'launching',
+  });
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
     windowsHide: true,
   });
@@ -310,10 +482,10 @@ try {
       () => updateLaunchReservation(lock, 'other-plan', true),
       /Another pilot/,
     );
-    writeFileSync(
-      join(first.vault, 'child.json'),
-      JSON.stringify({ id: marker.id, pid: child.pid }),
-    );
+    writeJournal(join(first.vault, 'child.json'), {
+      id: marker.id,
+      pid: child.pid,
+    });
     assert.match(recover().stderr, /Codex child is still active/);
   } finally {
     child.kill('SIGKILL');
@@ -343,11 +515,20 @@ try {
   assert.equal(recovered.finalDigest, prepared.inputDigest);
   assert.equal(recovered.experimentalEligibility.eligible, false);
   assert.match(checked(recover()), /Kept the existing terminal record/);
-  if (codex) {
+  {
+    const native = process.execPath;
+    const verify = (attempt) =>
+      run('./run-context-pilot.mjs', [
+        'verify',
+        planFile,
+        native,
+        attempt,
+        '--reviewed-candidate',
+      ]);
     const verification = run('./run-context-pilot.mjs', [
       'verify',
       planFile,
-      codex,
+      native,
       modeName,
       '--reviewed-candidate',
     ]);
@@ -357,44 +538,82 @@ try {
     assert.equal(verdict.performed, true);
     assert.equal(verdict.acceptancePassed, false);
     assert.equal(verdict.regressionsPassed, true);
-    const [, fixed, missing] = prepared.attempts;
+    assert.match(verify(modeName).stderr, /already has an independent verdict/);
+    assert.deepEqual(json(join(first.vault, 'verification.json')), verdict);
+    const [, fixed, rejected, missing] = prepared.attempts;
     writeFileSync(
       join(fixed.workspace, 'solution.mjs'),
       tasks.find(({ id }) => id === 'sqlite-rollback').reference,
     );
+    const rejectedFile = join(rejected.workspace, 'solution.mjs');
+    const rejectedSource =
+      readFileSync(rejectedFile, 'utf8') +
+      '\n// Modified without fixing rollback.\n';
+    writeFileSync(rejectedFile, rejectedSource);
     unlinkSync(join(missing.workspace, 'solution.mjs'));
-    for (const attempt of [fixed, missing]) {
+    for (const attempt of [fixed, rejected, missing]) {
       const name = `${attempt.block}-${attempt.mode}`;
-      writeFileSync(
-        join(attempt.vault, 'started.json'),
-        JSON.stringify({ ...marker, attempt: name, id: name }),
+      writeJournal(join(attempt.vault, 'started.json'), {
+        ...marker,
+        attempt: name,
+        id: name,
+      });
+      const stagedFailure = join(
+        attempt.vault,
+        'result-12345678-1234-1234-1234-123456789abc.tmp',
       );
+      if (attempt === fixed) {
+        writeJournal(join(attempt.vault, 'launch.json'), {
+          id: name,
+          state: 'launching',
+        });
+        writeJournal(join(attempt.vault, 'closed.json'), {
+          id: name,
+          ended: true,
+        });
+        writeJournal(stagedFailure, { unpublished: true });
+      }
       checked(
-        run('./run-context-pilot.mjs', ['recover', planFile, codex, name]),
+        run('./run-context-pilot.mjs', ['recover', planFile, native, name]),
       );
       const result = json(join(attempt.vault, 'result.json'));
-      const present = attempt === fixed;
+      const present = attempt !== missing;
       assert.equal(result.candidateExists, present);
-      const checkedCandidate = run('./run-context-pilot.mjs', [
-        'verify',
-        planFile,
-        codex,
-        name,
-        '--reviewed-candidate',
-      ]);
-      if (present) {
-        assert.equal(result.candidateChanged, true);
+      if (attempt === fixed) {
+        assert.equal(result.launchState, 'ended');
+        assert.equal(json(stagedFailure).unpublished, true);
+        writeJournal(join(attempt.vault, 'verification.json'), verdict);
         assert.match(
-          checked(checkedCandidate),
-          /Independent verification passed/,
+          run('./run-context-pilot.mjs', ['show', planFile, native, name])
+            .stderr,
+          /verdict does not match/,
         );
+        unlinkSync(join(attempt.vault, 'verification.json'));
+        assert.equal(result.candidateChanged, true);
+        assert.match(checked(verify(name)), /Independent verification passed/);
         assert.equal(
           json(join(attempt.vault, 'verification.json')).passed,
           true,
         );
+      } else if (attempt === rejected) {
+        assert.equal(result.candidateChanged, true);
+        writeFileSync(
+          rejectedFile,
+          rejectedSource + '\n// Unrecorded change.\n',
+        );
+        assert.match(verify(name).stderr, /differs from the recorded result/);
+        writeFileSync(rejectedFile, rejectedSource);
+        const outcome = verify(name);
+        assert.equal(outcome.status, 1);
+        assert.match(outcome.stdout, /Independent verification failed/);
+        assert.equal(
+          json(join(attempt.vault, 'verification.json')).acceptancePassed,
+          false,
+        );
+        assert.deepEqual(json(join(attempt.vault, 'result.json')), result);
       } else {
         assert.equal(result.candidateChanged, 'unknown');
-        assert.match(checkedCandidate.stderr, /candidate is unavailable/);
+        assert.match(verify(name).stderr, /candidate is unavailable/);
         assert.equal(
           existsSync(join(attempt.vault, 'verification.json')),
           false,
@@ -402,6 +621,60 @@ try {
       }
     }
   }
+  const failingPlan = join(root, 'verifier-failure');
+  checked(
+    run('./prepare-context-pilot.mjs', [
+      '--semantic',
+      'sqlite-rollback',
+      failingPlan,
+      file,
+      collected.sha256,
+      'gpt-6.2-sol',
+      '2',
+      'verifier-failure',
+    ]),
+  );
+  const failingPlanFile = join(failingPlan, 'plan.json');
+  const [failureAttempt] = json(failingPlanFile).attempts;
+  const failingName = basename(failureAttempt.workspace);
+  writeFileSync(
+    join(failureAttempt.workspace, 'solution.mjs'),
+    'throw new Error("test fixture runtime failure");\n',
+  );
+  const failingMarker = join(failureAttempt.vault, 'started.json');
+  writeFileSync(
+    failingMarker,
+    JSON.stringify({
+      ...marker,
+      id: 'verifier-failure-fixture',
+      attempt: failingName,
+      planDigest: sha256(readFileSync(failingPlanFile)),
+    }),
+  );
+  sealNewPilotArtifacts(failingPlan, [failingMarker]);
+  checked(
+    run('./run-context-pilot.mjs', [
+      'recover',
+      failingPlanFile,
+      process.execPath,
+      failingName,
+    ]),
+  );
+  const verifierFailure = run('./run-context-pilot.mjs', [
+    'verify',
+    failingPlanFile,
+    process.execPath,
+    failingName,
+    '--reviewed-candidate',
+  ]);
+  assert.match(
+    verifierFailure.stderr,
+    /verifier did not produce a valid result/,
+  );
+  assert.equal(
+    existsSync(join(failureAttempt.vault, 'verification.json')),
+    false,
+  );
   const resultFile = join(first.vault, 'result.json');
   const staged = join(
     first.vault,

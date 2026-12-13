@@ -10,6 +10,7 @@ import {
 import { isAbsolute, join, resolve } from 'node:path';
 import { containsPath, sha256 } from './capture.js';
 import { readLocalFile } from '../installation/files.js';
+import { sealNewPilotArtifacts, verifyPilotAccess } from './windows-acl.js';
 
 export function separatedDirectory(root: string, requested: string) {
   const directory = realpathSync.native(requested);
@@ -31,6 +32,7 @@ export function openContextVault(
   file: string,
   digest: string | undefined,
   connectionId: string,
+  pilotRoot?: string,
 ) {
   if (
     !isAbsolute(requested) ||
@@ -40,6 +42,24 @@ export function openContextVault(
   )
     throw new Error('Expected a vault capture name and approval digest.');
   const directory = separatedDirectory(root, requested);
+  if (pilotRoot) {
+    if (
+      !isAbsolute(pilotRoot) ||
+      realpathSync.native(pilotRoot) !== pilotRoot ||
+      directory === pilotRoot ||
+      !containsPath(pilotRoot, directory)
+    )
+      throw new Error('Invalid protected pilot root.');
+    verifyPilotAccess(
+      [
+        pilotRoot,
+        directory,
+        join(directory, file),
+        join(directory, 'project.sha256'),
+      ],
+      true,
+    );
+  }
   const projectDigest = sha256(root);
   const binding = readLocalFile(join(directory, 'project.sha256'), 65);
   if (binding?.bytes.toString('ascii') !== projectDigest)
@@ -66,6 +86,7 @@ export function openContextVault(
           (previous && (previous.dev !== info.dev || previous.ino !== info.ino))
         )
           throw new Error('Invalid audit file');
+        if (!created && pilotRoot) sealNewPilotArtifacts(pilotRoot, [audit]);
         writeFileSync(
           fd,
           JSON.stringify({ projectDigest, ...metadata }) + '\n',
