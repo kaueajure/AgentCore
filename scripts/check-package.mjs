@@ -312,6 +312,62 @@ try {
       .input_tokens,
     7,
   );
+  const capture = {
+    schemaVersion: 1,
+    source: 'build-progress-v1',
+    complete: true,
+    exitCode: 0,
+    stdout: '[progress] compile\n'.repeat(12),
+    stderr: '',
+  };
+  writeFileSync(
+    join(temporaryDirectory, 'build-capture.json'),
+    JSON.stringify(capture),
+  );
+  const contextRequests =
+    mcpRequests.split('\n').slice(0, 2).join('\n') +
+    '\n' +
+    ['default', 'original']
+      .map((view, index) =>
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: index + 1,
+          method: 'tools/call',
+          params: {
+            name: 'agentcore_read_progress',
+            arguments: { projectRoot: temporaryDirectory, view },
+          },
+        }),
+      )
+      .join('\n') +
+    '\n';
+  const contextOutput = execFileSync(
+    process.execPath,
+    [
+      entry,
+      'mcp',
+      ...scope,
+      '--context-result',
+      'build-capture.json',
+      '--context-mode',
+      'progress',
+    ],
+    {
+      cwd: temporaryDirectory,
+      encoding: 'utf8',
+      input: contextRequests,
+      timeout: 15000,
+    },
+  );
+  const [, transformed, originalContext] = contextOutput
+    .trim()
+    .split('\n')
+    .map((reply) => JSON.parse(reply).result);
+  assert.match(
+    JSON.parse(transformed.content[0].text).stdout,
+    /repeated 12 times/,
+  );
+  assert.deepEqual(JSON.parse(originalContext.content[0].text), capture);
   const dashboard = spawn(process.execPath, [entry, 'dashboard', ...scope], {
     cwd: temporaryDirectory,
     stdio: ['ignore', 'pipe', 'pipe'],

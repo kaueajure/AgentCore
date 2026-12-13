@@ -188,17 +188,51 @@ export async function runCli(
       '--experiment-smoke',
       'Record local MCP lifecycle markers for the experiment',
     )
-    .action(async (options: ProjectOptions & { experimentSmoke?: boolean }) => {
-      try {
-        const { serveMcp } = await import('./mcp.js');
-        await serveMcp(input(), output.writeOut, options, version);
-      } catch {
-        status = 1;
-        output.writeErr(
-          'AgentCore MCP could not open the configured project.\n',
-        );
-      }
-    });
+    .option(
+      '--context-result <file>',
+      'Approve one captured tool result inside the configured project',
+    )
+    .option(
+      '--context-sha256 <hex>',
+      'Pin the approved capture digest',
+      (value: string) => {
+        if (!/^[a-f0-9]{64}$/.test(value))
+          throw new InvalidArgumentError(
+            'Expected a lowercase SHA-256 digest.',
+          );
+        return value;
+      },
+    )
+    .option(
+      '--context-mode <mode>',
+      'Progress context mode: identity or progress',
+      (value: string) => {
+        if (value !== 'identity' && value !== 'progress')
+          throw new InvalidArgumentError('Expected identity or progress.');
+        return value;
+      },
+      'identity',
+    )
+    .action(
+      async (
+        options: ProjectOptions & {
+          experimentSmoke?: boolean;
+          contextResult?: string;
+          contextMode: 'identity' | 'progress';
+          contextSha256?: string;
+        },
+      ) => {
+        try {
+          const { serveMcp } = await import('./mcp.js');
+          await serveMcp(input(), output.writeOut, options, version);
+        } catch {
+          status = 1;
+          output.writeErr(
+            'AgentCore MCP could not open the configured project.\n',
+          );
+        }
+      },
+    );
 
   projectOptions(
     program

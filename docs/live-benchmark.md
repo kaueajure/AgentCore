@@ -86,3 +86,20 @@ Use the independent verifier for task success and regression counts. Report cove
 ## Original path readiness
 
 The SWE-bench candidates remain reference material. The current operating constraint is native execution without Claude Code or Docker.
+
+## Paired progress pilot
+
+The Codex MCP optimization candidate serves an operator-approved progress capture with the same tool and prompt in both arms. Identity returns the complete approved capture. Progress returns the compact view and provides an exact original on demand. The ordinary experiment runner keeps the AgentCore arm unavailable. [Strategy and contract](context-filtering.md#experimental-progress-tool)
+
+Build the CLI, review an eligible `build-progress-v1` capture from the intended workflow, and prepare disposable pairs. The directory must be new. The script calibrates the existing verifier, pins task, prompt and capture digests, prepares a fresh copy for every attempt, and writes a balanced sequence of arm orders. It starts no agents. `gpt-6.2-sol` is the model requested in the validated historical baseline. Verify the current catalog before using a model for a new experiment.
+
+```sh
+npm run build
+node scripts/prepare-context-pilot.mjs sqlite-rollback PATH_TO_NEW_DIRECTORY APPROVED_CAPTURE.json gpt-6.2-sol 2 seed-1
+```
+
+First verify delivery on a real model in two independent fresh sessions under separately approved usage. Register only the `server` entry from each prepared attempt using invocation-scoped configuration, with identical MCP approval and sandbox policies in both arms. Pin the exact Codex binary, model, normal authentication, CLI flags, instruction bytes, tool permissions and timeout. Disable other tools or background configuration equally when they are outside the experiment. Use the same `prompt.txt` and workspace-relative tool view in both arms. Keep verifier and reference artifacts outside the readable sandbox.
+
+For delivery, record the original and returned content digests at MCP, the completed Codex `mcp_tool_call`, and a model response that independently identifies the repeated-run count from the compact view. Confirm the identity run receives the original and test on-demand recovery separately. A tool invocation or response from a scripted endpoint is transport evidence. Require the real-path evidence before enabling the treatment in the runner. The prepared two-block schedule checks feasibility and does not support broad performance claims.
+
+For the later paired task runs, use the same pinned verifier with each reviewed candidate and record all misses, timeouts, retries, recoveries and tool calls. Compare only matched repetitions using the same inputs and decision rules. Report provider input and output tokens, cache reads separately, wall time, verified completion, regressions, errors and any independently attributable billed cost. Include recovery calls in the original attempt's usage. A byte delta is a measurement of content size. A synthetic capture is suitable for a transport check. Use a capture representative of the task before treating a comparison as evidence of workflow efficiency. Preserve the historical baseline separately because it used a different tool surface and prompt.

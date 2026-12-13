@@ -22,6 +22,8 @@ The matrix captures research and version evidence. Current [setup](setup.md) add
 
 ## Output replacement by platform
 
+The experimental [MCP progress adapter](context-filtering.md#experimental-progress-tool) is independent of the native hook paths below. Codex 0.177.3 dispatched the tool and forwarded both result views to a scripted local endpoint. Compatibility with a real model remains an experiment gate. No native hook is installed by this adapter.
+
 | Platform | Documented behavior and verification |
 | --- | --- |
 | Claude Code | Synchronous `PostToolUse.updatedToolOutput` replaces a supported built-in or MCP result with a value of the corresponding shape. `updatedMCPToolOutput` is MCP-only. Cowork excludes some tools. The Windows 2.1.346 CLI demonstrated Bash replacement and both pass-through controls in outbound requests to loopback. The built-in AgentCore installer still uses passive hooks. [Claude Code hooks](https://code.claude.com/docs/en/hooks#posttooluse-decision-control) |

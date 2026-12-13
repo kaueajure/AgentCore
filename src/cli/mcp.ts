@@ -12,6 +12,8 @@ import { boundedLines } from './lines.js';
 import type { ProjectOptions } from './observability.js';
 import { summaryToolName } from '../installation/session-instructions.js';
 import { smokeTrace } from './mcp-smoke-trace.js';
+import { createProgressReader, progressTool } from '../context/mcp-progress.js';
+import type { ContextMode } from '../context/mcp-progress.js';
 
 const versions = new Set([
   '2024-11-05',
@@ -83,15 +85,28 @@ async function summary(project: Project) {
   }
 }
 
-/** Stdio MCP transport. Only the summary tool has access to project data. */
+/** Stdio MCP transport. Progress retrieval requires an explicitly approved capture. */
 export async function serveMcp(
   input: Readable,
   send: (line: string) => void,
-  options: ProjectOptions & { experimentSmoke?: boolean },
+  options: ProjectOptions & {
+    experimentSmoke?: boolean;
+    contextResult?: string;
+    contextMode?: ContextMode;
+    contextSha256?: string;
+  },
   version: string,
 ) {
   const project = projectFor(options.project, options.dataDir);
   const canonicalRoot = realpathSync.native(project.root);
+  const progress = options.contextResult
+    ? createProgressReader(
+        canonicalRoot,
+        options.contextResult,
+        options.contextMode ?? 'identity',
+        options.contextSha256,
+      )
+    : undefined;
   const trace = options.experimentSmoke
     ? smokeTrace(project, canonicalRoot)
     : undefined;
@@ -143,9 +158,18 @@ export async function serveMcp(
     } else if (!negotiated) {
       reply(id, { error: { code: -32002, message: 'Initialize first' } });
     } else if (method === 'tools/list') {
-      reply(id, { result: { tools: [tool] } });
+      reply(id, {
+        result: { tools: progress ? [tool, progressTool] : [tool] },
+      });
       trace?.('listed');
     } else if (method === 'tools/call') {
+      const call = z
+        .object({ name: z.literal(progressTool.name), arguments: z.unknown() })
+        .safeParse(params);
+      if (progress && call.success) {
+        reply(id, { result: progress(call.data.arguments) });
+        continue;
+      }
       if (z.object({ name: z.literal(tool.name) }).safeParse(params).success)
         trace?.('attempted');
       const args = z

@@ -1,5 +1,12 @@
 # Progress
 
+## Experimental progress optimization over MCP
+
+- The verified live baseline `ed702d54` used Codex CLI 0.177.3 and requested `gpt-6.2-sol` for `sqlite-rollback`. It took 55,049 ms, passed both verifier checks, and reported 105,630 input tokens, 84,992 cache-read tokens and 1,196 output tokens. The separate MCP smoke `3ed51fee` recorded a successful AgentCore summary call. Billed cost is unavailable.
+- Added an opt-in read-only progress tool with identical MCP content shape in identity and progress modes. It pins the original for the connection, records digests, byte counts and decisions, and retains the existing passive behavior and live-treatment gate. The paired preparation script pins the approved capture and schedules fresh alternating pairs.
+- A checksum-verified Codex 0.177.3 process executed the new MCP tool in both modes and forwarded the expected result to a scripted Responses endpoint on loopback using the `gpt-5.4` request profile. The fixture's serialized content measured 362 bytes in identity and 162 in progress. This validates CLI delivery to the test endpoint only. No provider model inferred, no credits were used, and the live treatment remains unavailable.
+- Windows passed clean npm install, typecheck, lint, formatting, Vitest, native calibration, build, installed-package smoke and `git diff --check`. Vitest passed 96 tests with one Unix-only test skipped. The offline preparation probe built four workspaces, checked the common digest, verified alternating arm order and exercised all four MCP registrations. Hosted CI for these changes remains pending.
+
 ## Codex experiment failure diagnostics
 
 - Read the two latest MCP smoke records (`9e44814c` and `23900765`) without rewriting them. Both used the literal `MODEL_ID`, exited 1, recorded a failed turn and observed no MCP call or token usage. Those historical records contain no provider failure text or MCP startup evidence.
