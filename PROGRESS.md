@@ -1,5 +1,13 @@
 # Progress
 
+## Experimental integrity and Windows CI audit
+
+- [GitHub Actions run 49064236530](https://github.com/kaueajure/AgentCore/actions/runs/49064236530) tested commit `27cf65f`. Both Linux and both macOS jobs passed. Both Windows Server 2025 jobs failed at `protectNewPilotDirectory` for Node 24.15.0 and 24.x. The original error omitted the PowerShell exception, so the hosted root cause is unconfirmed.
+- The Windows path uses the .NET filesystem ACL APIs under Windows PowerShell 5.1 and reports the failing stage, exception type and HRESULT without paths or account identities. Owner, protected DACL, inheritance and the current-user/Local System allowlist are still enforced. A new hosted run of the corrected revision is required. [Rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+- Experimental eligibility now requires a completed verifier verdict. Task success, candidate existence and change, and acceptance and regressions are recorded independently. An unchanged or rejected candidate remains part of the trial history. CLI turn start and output are separate observations. MCP reporting distinguishes unknown and conflicting evidence.
+- Launches now reserve a durable per-operator slot before recording launch intent. The runner persists the PID before it sends the prompt. An ambiguous launch retains the reservation and blocks subsequent runs. Recovery preserves the original records and never repeats the attempt.
+- Windows local checks passed on Node 24.15.0 and 24.22.1 with 100 Vitest tests and one platform skip per version. The paired suite passed with Codex CLI 0.177.3 on both Node versions, including the ACL negative controls, launch interruption scenarios and independent verdicts for unchanged, changed and missing candidates. Clean install, build, typecheck, lint, formatting, native calibration and package smoke passed locally. The six hosted jobs for the corrected tree remain pending. No model requests or credits were used.
+
 ## Paired pilot validity and task-linked capture
 
 - Audited clean commit `67662a4d`. Its 100 passing tests and one platform skip provided the local reference. A terminal runner record previously did not establish model completion, and the semantic progress fixture had no causal link to the SQLite task.

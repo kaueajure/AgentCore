@@ -36,17 +36,20 @@ const base = {
     },
   ],
   expected: counts,
-  candidateProduced: true,
+  candidateExists: true,
+  candidateChanged: true,
   runnerCompleted: true,
   protocolVerified: true,
   captureDigest: 'capture',
   projectDigest: 'project',
   mode: 'progress',
-  verification: { passed: true },
+  verification: { performed: true, passed: true },
 };
 const successful = assessAttempt(base);
 const clone = (value) => JSON.parse(JSON.stringify(value));
 assert.equal(successful.experimentalEligibility.eligible, true);
+assert.equal(successful.states.verificationPerformed, true);
+assert.equal(successful.taskSucceeded, true);
 assert.equal(successful.evidence.compactOnlyInterpretation, true);
 assert.equal(successful.evidence.efficiencyComparisonVerified, 'unavailable');
 assert.equal(successful.providerContextDelivery, 'unavailable');
@@ -63,32 +66,49 @@ test('modelCompleted', 'unknown', ({ observed }) => {
 test('modelCompleted', false, ({ observed }) => {
   observed.diagnostics.modelFinished = false;
 });
-test('modelStarted', 'unknown', ({ observed }) => {
-  observed.diagnostics = { modelFinished: null, modelOutputObserved: false };
-});
+const noOutput = clone(base);
+noOutput.observed.diagnostics = {
+  modelFinished: false,
+  modelOutputObserved: false,
+};
+assert.equal(assessAttempt(noOutput).states.modelStarted, true);
+assert.equal(assessAttempt(noOutput).states.modelOutputObserved, false);
 test('mcpDiscovered', 'unknown', (input) => {
   input.audit.shift();
 });
-test('mcpCalled', false, ({ observed }) => {
+test('mcpCalled', false, ({ observed, audit }) => {
+  observed.progress.progressAttempted = 0;
+  observed.progress.progressCalls = [];
+  audit.pop();
+});
+test('mcpCalled', 'conflicting', ({ observed }) => {
   observed.progress.progressAttempted = 0;
   observed.progress.progressCalls = [];
 });
 test('mcpResponseReceived', false, ({ observed }) => {
   observed.progress.progressCalls = [];
 });
-test('responseDigestMatched', false, ({ observed }) => {
+test('responseDigestMatched', 'conflicting', ({ observed }) => {
   observed.progress.progressCalls[0].digest = 'mismatch';
 });
 test('interpretationPassed', false, ({ observed }) => {
   observed.progress.interpretation.compile++;
 });
-test('candidateProduced', false, (input) => {
-  input.candidateProduced = false;
+test('candidateExists', false, (input) => {
+  input.candidateExists = false;
+  input.candidateChanged = 'unknown';
+  delete input.verification;
 });
-test('independentVerificationPassed', false, (input) => {
-  input.verification.passed = false;
-});
-test('independentVerificationPassed', 'unknown', (input) => {
+const rejected = clone(base);
+rejected.candidateChanged = false;
+rejected.verification.passed = false;
+const failure = assessAttempt(rejected);
+assert.equal(failure.states.candidateChanged, false);
+assert.equal(failure.states.verificationPerformed, true);
+assert.equal(failure.states.verificationPassed, false);
+assert.equal(failure.taskSucceeded, false);
+assert.equal(failure.trialEvidenceEligible, true);
+test('verificationPerformed', false, (input) => {
   delete input.verification;
 });
 test('runnerCompleted', false, (input) => {
@@ -97,6 +117,13 @@ test('runnerCompleted', false, (input) => {
 test('mcpDiscovered', 'unknown', (input) => {
   input.audit = null;
 });
+test('mcpDiscovered', 'conflicting', (input) => {
+  input.audit[0].projectDigest = 'foreign-project';
+});
+const missingAudit = clone(base);
+missingAudit.audit = null;
+assert.equal(assessAttempt(missingAudit).states.mcpCalled, true);
+assert.equal(assessAttempt(missingAudit).states.mcpResponseReceived, true);
 const restored = clone(base);
 restored.audit.push({
   ...common,

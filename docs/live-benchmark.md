@@ -116,23 +116,29 @@ Preflight uses the same permission profile in every workspace and verifies acces
 
 After explicit usage authorization, run one fresh attempt at a time in the array order in `plan.json`. Replace `ATTEMPT` with the workspace basename, such as `1-identity` or `1-progress`. The command uses invocation-scoped MCP configuration, the fixed 180-second timeout and ChatGPT authentication. Review `solution.mjs` as executable code before running the independent verifier.
 
+If the runner, evidence code or launch protocol has changed since preflight, prepare and preflight a fresh plan. Keep the original plan and its evidence for historical inspection.
+
 ```sh
 node scripts/run-context-pilot.mjs run NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT --authorize-live
 node scripts/run-context-pilot.mjs verify NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT --reviewed-candidate
 node scripts/run-context-pilot.mjs show NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT
 ```
 
-If a runner exits without a terminal result, use `node scripts/run-context-pilot.mjs recover NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT`. Recovery checks the recorded runner and any recorded Codex PID, writes an interrupted result or restores an already published result, and retains the start marker and audit. It launches no model and does not rerun the attempt. Preserve failed and interrupted attempts in the scheduled-attempt denominator. To repeat the schedule, prepare a new plan.
+If a runner exits without a terminal result, use `node scripts/run-context-pilot.mjs recover NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT`. Use `show` to inspect the launch state before recovery. Before spawning, the runner reserves one launch slot per local operator and persists a launch intent. After spawning, it records the child PID before supplying the prompt. The runner releases the reservation after recording child termination and publishing the result. Recovery can close a pending launch that never reached intent or a confirmed ended process. An active process or an unknown launch state keeps the reservation across plans. A launch intent without a readable PID or termination record is unknown. A legacy start record without the current protocol also requires positive child or termination evidence. Recovery retains the original records and never starts a process or retries a turn.
+
+The reservation is stored separately in `~/.agentcore-context-pilot/launch.sqlite`. It covers launches through this paired runner for the same local operator. An ambiguous reservation has no automatic timeout or force-release command. Preserve failed, interrupted and unresolved attempts in the scheduled-attempt denominator.
 
 | Evidence | Criterion |
 | --- | --- |
 | Protocol verified | Local preflight checks the catalog, both views and their audit records. |
 | Client delivery verified | The CLI completes the MCP result and the content digest matches the server audit. Discovery uses the separate catalog audit from the client's `tools/list` request. |
 | Behavioral interpretation verified | A later agent message reports the correct phase counts for the trial. The compact-only flag additionally requires zero original-view calls. |
-| Independent task verified | The pinned verifier approves the reviewed candidate digest. |
+| Independent task verified | The pinned verifier evaluates the reviewed candidate digest and reports acceptance and regression outcomes. Approval is recorded separately as task success. |
 | Provider context verified | Unavailable. The authenticated provider request body is outside this instrumentation. |
 | Efficiency comparison verified | Unavailable for the semantic modality and for the currently blocked workflow modality. |
 
-The runner separately records technical completion, model start and completion, MCP catalog and calls, client receipt, digest agreement, interpretation, candidate production and independent verification. The model-start state requires a CLI turn and subsequent output evidence. Missing evidence is `unknown`. Eligibility requires all checks, the planned primary view, interpretation after the response and a clean CLI exit. A rejected candidate remains a measured failure. Use `show` after verification to read eligibility with the independent verdict.
+The runner separately records technical completion, model start and completion, MCP catalog and calls, client receipt, digest agreement and interpretation. `turn.started` establishes the model-start state and `modelOutputObserved` records output independently. Missing evidence is `unknown`. Incompatible client and audit observations can be `conflicting`.
+
+`trialEvidenceEligible` requires sufficient trial evidence, the planned primary view, interpretation after receipt, a clean CLI exit and a completed independent verification. `taskSucceeded` reports the verdict. An unchanged `solution.mjs` is eligible for verification. The record distinguishes candidate existence and change, preserves initial and final digests and reports acceptance and regressions separately. A failed verifier outcome can still be an eligible trial. Use `show` after verification to read both dimensions.
 
 Token counters come from Codex terminal JSONL. Report input, output and cache read separately, keeping missing counters unavailable. Report wall time, tool failures, recoveries and verifier outcomes per attempt. MCP byte counts measure returned content. Billed and estimated costs remain unavailable. Future efficiency comparisons require equivalent task-linked pairs and verified outcomes, with all scheduled failures retained.

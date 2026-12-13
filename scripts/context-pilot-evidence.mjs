@@ -5,7 +5,8 @@ export function assessAttempt({
   observed,
   audit,
   expected,
-  candidateProduced,
+  candidateExists,
+  candidateChanged,
   runnerCompleted,
   protocolVerified,
   captureDigest,
@@ -14,9 +15,11 @@ export function assessAttempt({
   verification,
 }) {
   const progress = observed?.progress;
-  const records = audit?.filter(
+  const progressAudit = audit?.filter(
+    (record) => record?.tool === 'agentcore_read_progress',
+  );
+  const records = progressAudit?.filter(
     (record) =>
-      record?.tool === 'agentcore_read_progress' &&
       record.projectDigest === projectDigest &&
       record.originalDigest === captureDigest &&
       record.mode === mode,
@@ -27,8 +30,10 @@ export function assessAttempt({
   );
   const clientCalls = progress?.progressCalls;
   const defaultView = calls?.[0];
-  const digestsMatch =
-    clientCalls?.length > 0 && calls?.length > 0
+  const auditScopeConflicts = records?.length !== progressAudit?.length;
+  const digestsMatch = auditScopeConflicts
+    ? 'conflicting'
+    : clientCalls?.length > 0 && calls?.length > 0
       ? clientCalls.length === calls.length &&
         new Set(records.map(({ connectionId }) => connectionId)).size === 1 &&
         clientCalls.every(
@@ -36,6 +41,8 @@ export function assessAttempt({
             typeof digest === 'string' &&
             digest === calls[index].outputContentDigest,
         )
+        ? true
+        : 'conflicting'
       : unknown;
   const primaryViewMatches = defaultView
     ? defaultView.view === 'default' &&
@@ -47,29 +54,46 @@ export function assessAttempt({
   );
   const callsObserved =
     progress && (progress.progressAttempted > 0 || clientCalls.length > 0);
+  const completeClientTrace = Boolean(progress && modelCompleted !== unknown);
+  const verificationPerformed =
+    verification?.performed === true &&
+    typeof verification.passed === 'boolean';
+  const verificationPassed = verificationPerformed
+    ? verification.passed
+    : unknown;
   const states = {
     runnerCompleted,
     modelStarted: progress?.turnStarted
-      ? outcome(
-          observed.diagnostics.modelOutputObserved ||
-            observed.diagnostics.modelFinished === true
-            ? true
-            : null,
-        )
-      : observed?.process?.started === false
+      ? true
+      : observed?.process?.started === false || completeClientTrace
         ? false
         : unknown,
+    modelOutputObserved: outcome(
+      progress && observed.diagnostics.modelOutputObserved,
+    ),
     modelCompleted,
-    mcpDiscovered: offered?.length ? true : unknown,
+    mcpDiscovered: auditScopeConflicts
+      ? 'conflicting'
+      : offered?.length
+        ? new Set(offered.map(({ connectionId }) => connectionId)).size === 1
+          ? true
+          : 'conflicting'
+        : unknown,
     mcpCalled: callsObserved
       ? true
-      : modelCompleted !== unknown
-        ? false
-        : unknown,
+      : completeClientTrace
+        ? calls?.length
+          ? 'conflicting'
+          : false
+        : calls?.length
+          ? true
+          : unknown,
     mcpResponseReceived: outcome(
-      clientCalls?.length || (callsObserved && modelCompleted !== unknown)
-        ? clientCalls.some(({ digest }) => digest !== null)
-        : null,
+      clientCalls?.some(({ digest }) => digest !== null)
+        ? true
+        : clientCalls?.length || (callsObserved && completeClientTrace)
+          ? false
+          : null,
     ),
     responseDigestMatched: digestsMatch,
     interpretationPassed: progress?.interpretationObserved
@@ -80,8 +104,11 @@ export function assessAttempt({
           ),
         )
       : unknown,
-    candidateProduced: outcome(candidateProduced),
-    independentVerificationPassed: outcome(verification?.passed),
+    candidateExists: outcome(candidateExists),
+    candidateChanged: outcome(candidateChanged),
+    verificationPerformed,
+    verificationPassed,
+    taskSucceeded: verificationPassed,
   };
   const originalRequests = calls
     ? calls.filter(({ view }) => view === 'original').length
@@ -111,12 +138,21 @@ export function assessAttempt({
             originalRequests === null ? unknown : originalRequests === 0,
           )
         : 'unavailable',
-    independentTaskVerified: states.independentVerificationPassed,
+    independentTaskVerified: states.verificationPerformed,
     providerContextVerified: 'unavailable',
     efficiencyComparisonVerified: 'unavailable',
   };
   const requirements = {
-    ...states,
+    runnerCompleted: states.runnerCompleted,
+    modelStarted: states.modelStarted,
+    modelCompleted: states.modelCompleted,
+    mcpDiscovered: states.mcpDiscovered,
+    mcpCalled: states.mcpCalled,
+    mcpResponseReceived: states.mcpResponseReceived,
+    responseDigestMatched: states.responseDigestMatched,
+    interpretationPassed: states.interpretationPassed,
+    candidateExists: states.candidateExists,
+    verificationPerformed,
     protocolVerified: evidence.protocolVerified,
     primaryViewMatches,
     interpretationFollowsResponse,
@@ -128,19 +164,27 @@ export function assessAttempt({
     .filter(([, value]) => value !== true)
     .map(([field, value]) => ({
       field,
-      status: value === false ? 'failed' : 'unknown',
+      status:
+        value === false
+          ? 'failed'
+          : value === 'conflicting'
+            ? value
+            : 'unknown',
     }));
   return {
     states,
     evidence,
     originalRequests,
     primaryViewMatches,
+    trialEvidenceEligible: reasons.length === 0,
+    taskSucceeded: verificationPassed,
     experimentalEligibility: { eligible: reasons.length === 0, reasons },
     providerContextDelivery: 'unavailable',
   };
 }
 
 function stages(...values) {
+  if (values.includes('conflicting')) return 'conflicting';
   if (values.includes(false)) return false;
   return values.every((value) => value === true) ? true : unknown;
 }

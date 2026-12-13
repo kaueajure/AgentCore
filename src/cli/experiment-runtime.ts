@@ -226,6 +226,7 @@ export function launchExperiment(
   timeoutMs: number,
   mcpConfig: string[],
   observeProgress = false,
+  recordChild?: (pid: number) => void,
 ) {
   return observeCodexProcess(
     binary,
@@ -246,6 +247,7 @@ export function launchExperiment(
     prompt,
     timeoutMs,
     observeProgress,
+    recordChild,
   );
 }
 
@@ -276,6 +278,7 @@ export function observeCodexProcess(
   prompt: string,
   timeoutMs: number,
   observeProgress = false,
+  recordChild?: (pid: number) => void,
 ) {
   const child = spawn(binary, args, {
     cwd: workspace,
@@ -319,7 +322,15 @@ export function observeCodexProcess(
   }>((resolve) => {
     child.once('close', (exitCode, signal) => resolve({ exitCode, signal }));
   });
-  child.stdin.end(prompt);
+  let journalFailed = false;
+  try {
+    if (child.pid) recordChild?.(child.pid);
+    child.stdin.end(prompt);
+  } catch {
+    journalFailed = true;
+    child.stdin.destroy();
+    child.kill('SIGKILL');
+  }
   const evidence = Promise.all([
     exited,
     observeExperiment(boundedLines(child.stdout), observeProgress).catch(() =>
@@ -327,26 +338,37 @@ export function observeCodexProcess(
     ),
     readStderr(child.stderr),
   ])
-    .then(([{ exitCode, signal }, observations, stderr]) => ({
-      exitCode: started ? exitCode : null,
-      timedOut,
-      process: {
-        started,
-        signal,
-        spawnError,
-        termination: (spawnError
-          ? 'spawn-error'
-          : timedOut
-            ? 'timeout'
-            : stdinError && exitCode === null
-              ? 'stdin-error'
-              : signal
-                ? 'signal'
-                : 'exit') as ExperimentDiagnostics['process']['termination'],
-      },
-      ...stderr,
-      ...observations,
-    }))
+    .then(([{ exitCode, signal }, observations, stderr]) => {
+      if (journalFailed)
+        throw new ExperimentError(
+          'Could not record the Codex process before supplying the prompt.',
+        );
+      return {
+        exitCode: started ? exitCode : null,
+        timedOut,
+        process: {
+          started,
+          signal,
+          spawnError,
+          termination: (spawnError
+            ? 'spawn-error'
+            : timedOut
+              ? 'timeout'
+              : stdinError && exitCode === null
+                ? 'stdin-error'
+                : signal
+                  ? 'signal'
+                  : 'exit') as ExperimentDiagnostics['process']['termination'],
+        },
+        ...stderr,
+        ...observations,
+      };
+    })
     .finally(() => clearTimeout(timer));
-  return { pid: child.pid, stop: () => child.kill('SIGKILL'), evidence };
+  return {
+    pid: child.pid,
+    stop: () => child.kill('SIGKILL'),
+    evidence,
+    closed: exited,
+  };
 }
