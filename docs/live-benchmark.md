@@ -148,3 +148,21 @@ The runner separately records technical completion, model start and completion, 
 Token counters come from Codex terminal JSONL. Report input, output and cache read separately, keeping missing counters unavailable. Report wall time, tool failures, recoveries and verifier outcomes per attempt. MCP byte counts measure returned content. Billed and estimated costs remain unavailable. Future efficiency comparisons require equivalent task-linked pairs and verified outcomes, with all scheduled failures retained.
 
 The V5 live run matched all six client-side tool response digests and passed both native checks in each of four attempts. Both Progress attempts requested the exact original before reporting the correct counts. Record these as verified deliveries and recoveries, with compact-only interpretation undetermined. [V5 live results](../PROGRESS.md#v5-live-mcp-semantic-pilot)
+
+### V5.1 explicit-count semantic pilot
+
+Prepare the second experiment with `--semantic-v2`. The original V5 plan and offline replay retain their `progress-v1` behavior. In the new plan Identity returns the complete fixture, and Progress expresses each repeated adjacent run as `[progress] PHASE | total=N`. A bare line contributes one. Revisited phases remain in run order. The shared prompt asks for counts, run order, most frequent phase with ties broken by first appearance, and the grand total. It does not reveal the answers. Both arms retain access to the exact original and use the unchanged SQLite verifier.
+
+```powershell
+npm run build
+node scripts/prepare-context-pilot.mjs --semantic-v2 sqlite-rollback NEW_PLAN_DIRECTORY REVIEWED_FIXTURE.json APPROVED_SHA256 gpt-6.2-sol 2 semantic-v52
+node scripts/run-context-pilot.mjs preflight NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH
+```
+
+The preflight proves that the local MCP tool and sandbox work under the pinned setup. A fresh explicit authorization is required for this plan's model turns. Recheck account entitlement and included allowance immediately before a live run. The first pilot's reported usage is a planning reference with no billing guarantee. No comparison with the first pilot can isolate the effect of the encoding because the shared question also changed.
+
+The second pilot exposes independent delivery, semantic, compact-only, recovery, task and eligibility indicators. Delivery requires a matching client and server digest. Semantic success requires the correct structured answer after the completed response. Progress compact-only success additionally requires no original-view request and a passing independent task verdict. Recovery success uses a matching original response digest. An unsuccessful interpretation, recovery request or rejected solution can still be recorded as an eligible outcome when the underlying trial evidence is complete.
+
+During opt-in live execution, the runner retains a bounded, scoped `forensics.json` in the protected attempt vault. It records the client observation order and UTC timestamps, scoped call identifiers, approved MCP content and digests, sanitized arguments, allowlisted public-message excerpts, and error observations. Server response audits retain the connection, sequence, normalized arguments and timestamps. The file is hash-chained, its byte digest is bound to the result, and the independent verdict binds that digest separately. `show` and `verify` validate the trace. Incomplete traces remain distinguishable from complete traces. The client trace is finalized on runner close, so a hard interruption can leave only the lifecycle journal and server audit.
+
+The collector excludes internal reasoning, arbitrary shell output and raw diagnostics. Strictly decoded semantic results can be retained verbatim as structured data; free text is reduced to an allowlisted excerpt. Linked observations share an incident only when the CLI supplies a common call or incident identity. Unlinked observations stay separate even if they use the same wording. A successful terminal turn can identify an incident as recoverable within that run. The client chronology demonstrates CLI receipt, while the full request sent to the provider and any unexpressed reason for requesting recovery remain unavailable.

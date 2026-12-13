@@ -13,7 +13,11 @@ export function assessAttempt({
   projectDigest,
   mode,
   verification,
+  semanticContract,
+  forensicStatus,
+  attemptedOriginal,
 }) {
+  const semanticV2 = semanticContract === 'progress-v2';
   const progress = observed?.progress;
   const progressAudit = audit?.filter(
     (record) => record?.tool === 'agentcore_read_progress',
@@ -96,8 +100,15 @@ export function assessAttempt({
     interpretationPassed: progress?.interpretationObserved
       ? Boolean(
           progress.interpretation &&
-          Object.entries(expected).every(
-            ([key, count]) => progress.interpretation[key] === count,
+          Object.entries(expected).every(([key, value]) =>
+            Array.isArray(value)
+              ? Array.isArray(progress.interpretation[key]) &&
+                value.length === progress.interpretation[key].length &&
+                value.every(
+                  (phase, index) =>
+                    phase === progress.interpretation[key][index],
+                )
+              : progress.interpretation[key] === value,
           ),
         )
       : unknown,
@@ -110,6 +121,16 @@ export function assessAttempt({
   const originalRequests = calls
     ? calls.filter(({ view }) => view === 'original').length
     : null;
+  const originalResponses = calls?.filter(({ view }) => view === 'original');
+  const requestedOriginal = originalRequests > 0 || attemptedOriginal === true;
+  const noOriginal = requestedOriginal
+    ? false
+    : originalRequests === 0 &&
+        forensicStatus === 'complete' &&
+        progress?.progressAttempted === clientCalls?.length &&
+        digestsMatch === true
+      ? true
+      : unknown;
   const interpretationFollowsResponse = outcome(
     progress?.interpretationFollowsResponse,
   );
@@ -132,7 +153,12 @@ export function assessAttempt({
             states.responseDigestMatched,
             primaryViewMatches,
             interpretationFollowsResponse,
-            originalRequests === null ? unknown : originalRequests === 0,
+            semanticV2
+              ? noOriginal
+              : originalRequests === null
+                ? unknown
+                : originalRequests === 0,
+            ...(semanticV2 ? [verificationPassed] : []),
           )
         : 'unavailable',
     independentTaskVerified: states.verificationPerformed,
@@ -156,7 +182,14 @@ export function assessAttempt({
     cleanClientExit: observed
       ? observed.exitCode === 0 && !observed.timedOut
       : unknown,
+    ...(semanticV2
+      ? { forensicTraceComplete: forensicStatus === 'complete' }
+      : {}),
   };
+  if (semanticV2) {
+    delete requirements.interpretationPassed;
+    delete requirements.interpretationFollowsResponse;
+  }
   const reasons = Object.entries(requirements)
     .filter(([, value]) => value !== true)
     .map(([field, value]) => ({
@@ -175,6 +208,30 @@ export function assessAttempt({
     primaryViewMatches,
     trialEvidenceEligible: reasons.length === 0,
     taskSucceeded: verificationPassed,
+    ...(semanticV2
+      ? {
+          indicators: {
+            deliverySuccess: evidence.clientDeliveryVerified,
+            semanticSuccess: evidence.behavioralInterpretationVerified,
+            compactOnlySuccess: evidence.compactOnlyInterpretation,
+            recoverySuccess: requestedOriginal
+              ? digestsMatch === true && originalResponses?.length
+                ? originalResponses.every(
+                    (record) =>
+                      record.outputContentDigest ===
+                      record.originalContentDigest,
+                  )
+                : completeClientTrace
+                  ? false
+                  : unknown
+              : noOriginal === true
+                ? 'not-requested'
+                : unknown,
+            taskSuccess: verificationPassed,
+            experimentalEligibility: reasons.length === 0,
+          },
+        }
+      : {}),
     experimentalEligibility: { eligible: reasons.length === 0, reasons },
     providerContextDelivery: 'unavailable',
   };

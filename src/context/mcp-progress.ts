@@ -10,7 +10,8 @@ import {
   sha256,
 } from './capture.js';
 import type { ContextCapture } from './capture.js';
-import { approvedProgress } from './strategy.js';
+import { approvedProgress, explicitProgress } from './strategy.js';
+import type { ProgressFormat } from './progress.js';
 import { openContextVault } from './vault.js';
 
 const requestLimit = 32;
@@ -53,7 +54,10 @@ export function createProgressReader(
   expectedDigest?: string,
   vaultDirectory?: string,
   pilotRoot?: string,
+  format?: ProgressFormat,
 ) {
+  const strategy =
+    format === 'progress-v2' ? explicitProgress : approvedProgress;
   const connectionId = randomUUID();
   let count = 0;
   let catalogAudited = false;
@@ -117,7 +121,7 @@ export function createProgressReader(
       );
     const view = args.data.view ?? 'default';
     const enabled = mode === 'progress' && view === 'default';
-    const result = approvedProgress.run(original, enabled);
+    const result = strategy.run(original, enabled);
     const reason =
       enabled && original.source !== 'build-progress-v1'
         ? 'unsupported-source'
@@ -130,7 +134,7 @@ export function createProgressReader(
         : baseline;
     const metadata = {
       schemaVersion: 1,
-      strategy: approvedProgress.id,
+      strategy: strategy.id,
       tool: toolName,
       connectionId,
       sequence: count,
@@ -150,7 +154,18 @@ export function createProgressReader(
       filterElapsedMs: result.elapsedMs,
     };
     try {
-      vault?.audit(metadata);
+      vault?.audit(
+        format === 'progress-v2'
+          ? {
+              ...metadata,
+              timestamp: new Date().toISOString(),
+              arguments: {
+                projectRoot: 'matched-workspace',
+                view: args.data.view ?? null,
+              },
+            }
+          : metadata,
+      );
     } catch {
       return contextError(
         'The progress audit is unavailable. Ask the operator to review the capture.',
@@ -171,6 +186,9 @@ export function createProgressReader(
         originalDigest,
         mode,
         tool: toolName,
+        ...(format === 'progress-v2'
+          ? { timestamp: new Date().toISOString(), strategy: strategy.id }
+          : {}),
       });
       catalogAudited = true;
     },

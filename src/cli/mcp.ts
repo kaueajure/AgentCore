@@ -96,6 +96,7 @@ export async function serveMcp(
     contextSha256?: string;
     contextVault?: string;
     contextPilotRoot?: string;
+    contextFormatV2?: boolean;
   },
   version: string,
 ) {
@@ -109,6 +110,7 @@ export async function serveMcp(
         options.contextSha256,
         options.contextVault,
         options.contextPilotRoot,
+        options.contextFormatV2 ? 'progress-v2' : undefined,
       )
     : undefined;
   const trace = options.experimentSmoke

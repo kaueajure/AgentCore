@@ -150,3 +150,54 @@ assert.equal(
 process.stdout.write(
   'Independent lifecycle, progress attribution, failure and eligibility checks passed.\n',
 );
+const v2 = {
+  ...clone(base),
+  semanticContract: 'progress-v2',
+  forensicStatus: 'complete',
+  attemptedOriginal: false,
+};
+const facts = {
+  ...counts,
+  order: ['prepare', 'compile', 'finalize'],
+  mostFrequent: 'compile',
+  total: 13,
+};
+v2.expected = facts;
+v2.observed.progress.interpretation = clone(facts);
+assert.deepEqual(assessAttempt(v2).indicators, {
+  deliverySuccess: true,
+  semanticSuccess: true,
+  compactOnlySuccess: true,
+  recoverySuccess: 'not-requested',
+  taskSuccess: true,
+  experimentalEligibility: true,
+});
+const recovery = clone(v2);
+recovery.observed.progress.progressAttempted++;
+recovery.observed.progress.progressCalls.push({ digest: 'original' });
+recovery.audit.push({
+  ...common,
+  view: 'original',
+  outputContentDigest: 'original',
+  originalContentDigest: 'original',
+});
+const restoredV2 = assessAttempt(recovery).indicators;
+assert.equal(restoredV2.recoverySuccess, true);
+assert.equal(restoredV2.compactOnlySuccess, false);
+assert.equal(restoredV2.experimentalEligibility, true);
+recovery.audit[2].originalContentDigest = 'different';
+assert.equal(assessAttempt(recovery).indicators.recoverySuccess, false);
+recovery.observed.progress.progressCalls[1].digest = 'different';
+assert.equal(assessAttempt(recovery).indicators.deliverySuccess, 'conflicting');
+const wrong = clone(v2);
+wrong.observed.progress.interpretation.order.reverse();
+assert.equal(assessAttempt(wrong).indicators.semanticSuccess, false);
+assert.equal(assessAttempt(wrong).indicators.experimentalEligibility, true);
+const failedTask = clone(v2);
+failedTask.verification.passed = false;
+assert.equal(assessAttempt(failedTask).indicators.taskSuccess, false);
+assert.equal(assessAttempt(failedTask).indicators.compactOnlySuccess, false);
+assert.equal(
+  assessAttempt(failedTask).indicators.experimentalEligibility,
+  true,
+);

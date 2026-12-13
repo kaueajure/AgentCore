@@ -227,6 +227,7 @@ export function launchExperiment(
   mcpConfig: string[],
   observeProgress = false,
   recordChild?: (pid: number) => void,
+  forensics = false,
 ) {
   return observeCodexProcess(
     binary,
@@ -248,6 +249,7 @@ export function launchExperiment(
     timeoutMs,
     observeProgress,
     recordChild,
+    forensics,
   );
 }
 
@@ -279,6 +281,7 @@ export function observeCodexProcess(
   timeoutMs: number,
   observeProgress = false,
   recordChild?: (pid: number) => void,
+  forensics = false,
 ) {
   const child = spawn(binary, args, {
     cwd: workspace,
@@ -333,8 +336,16 @@ export function observeCodexProcess(
   }
   const evidence = Promise.all([
     exited,
-    observeExperiment(boundedLines(child.stdout), observeProgress).catch(() =>
-      observeExperiment([null], observeProgress),
+    observeExperiment(
+      boundedLines(child.stdout),
+      observeProgress,
+      forensics ? workspace : undefined,
+    ).catch(() =>
+      observeExperiment(
+        [null],
+        observeProgress,
+        forensics ? workspace : undefined,
+      ),
     ),
     readStderr(child.stderr),
   ])

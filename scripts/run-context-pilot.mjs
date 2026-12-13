@@ -13,6 +13,12 @@ import { performance } from 'node:perf_hooks';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { isModelIdentifier } from '../dist/adapters/codex-diagnostics.js';
+import { semanticFacts } from '../dist/context/semantic.js';
+import { explicitProgress } from '../dist/context/strategy.js';
+import {
+  forensicChain,
+  verifyForensicChain,
+} from '../dist/context/forensic-chain.js';
 import {
   codexDiagnostics,
   isolatedArguments,
@@ -128,6 +134,23 @@ const readAudit = (file) =>
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
+const forensicScope = (record) => ({
+  attemptId: record.id,
+  planDigest: record.planDigest,
+  workspaceDigest: record.workspaceDigest,
+});
+function validateForensics(vault, result) {
+  if (!result.forensicsDigest) return;
+  const body = read(join(vault, 'forensics.json'), 2 * 1024 * 1024);
+  const trace = JSON.parse(body.toString('utf8'));
+  check(
+    sha256(body) === result.forensicsDigest &&
+      verifyForensicChain(trace, forensicScope(result)) &&
+      trace.entries.at(-1)?.event?.auditDigest ===
+        sha256(JSON.stringify(result.audit)),
+    'Invalid forensic trace for this attempt.',
+  );
+}
 
 const [operation, requested, codexPath, selected, authorization, ...extra] =
   process.argv.slice(2);
@@ -155,6 +178,7 @@ const launching = ['run', 'preflight'].includes(operation);
 const binary = launching ? realpathSync.native(codexPath) : undefined;
 const rawPlan = read(planFile);
 const plan = JSON.parse(rawPlan.toString('utf8'));
+const semanticV2 = plan.semanticContract === 'progress-v2';
 const promptFile = join(root, 'prompt.txt');
 const prompt = read(promptFile, 65536);
 const vaultRoot = join(root, 'vault');
@@ -165,6 +189,7 @@ check(
 check(
   plan.schemaVersion === 3 &&
     plan.modality === 'mcp-semantic' &&
+    (plan.semanticContract === undefined || semanticV2) &&
     plan.captureProvenance === 'operator-approved-semantic-fixture' &&
     plan.efficiencyScope === 'unavailable' &&
     plan.state === 'awaiting-real-model-delivery' &&
@@ -209,6 +234,7 @@ const attested = plan.attempts.map((attempt, index) => {
     plan.captureDigest,
     '--context-mode',
     mode,
+    ...(semanticV2 ? ['--context-format-v2'] : []),
   ];
   return { name, workspace, vault, capture, mode, command, args };
 });
@@ -223,7 +249,13 @@ const protectedFiles = [
 const auditPaths = () => attested.flatMap(({ vault }) => auditFilesIn(vault));
 const receipt = join(root, 'preflight.json');
 const journalFiles = attested.flatMap(({ vault }) =>
-  ['started.json', ...launchJournal, 'result.json', 'verification.json']
+  [
+    'started.json',
+    ...launchJournal,
+    'result.json',
+    'verification.json',
+    'forensics.json',
+  ]
     .map((file) => join(vault, file))
     .filter(filePresent),
 );
@@ -336,13 +368,22 @@ if (operation === 'preflight') {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line).result);
-    const original = JSON.stringify(captureSchema.parse(json(attempt.capture)));
+    const capture = captureSchema.parse(json(attempt.capture));
+    const original = JSON.stringify(capture);
     const audit = primary?._meta?.['agentcore/context'];
     check(
       list?.tools.some(({ name }) => name === 'agentcore_read_progress') &&
         recovery?.content[0]?.text === original &&
         audit?.originalDigest === plan.captureDigest &&
         audit?.outputContentDigest === sha256(primary.content[0].text) &&
+        (!semanticV2 ||
+          (audit.strategy === 'progress-v2' &&
+            (attempt.mode === 'identity' ||
+              primary.content[0].text ===
+                JSON.stringify({
+                  ...capture,
+                  stdout: explicitProgress.run(capture, true).output,
+                })))) &&
         (attempt.mode === 'identity'
           ? primary.content[0].text === original
           : audit.decision === 'filtered' &&
@@ -518,10 +559,12 @@ if (operation === 'preflight') {
       const verification = filePresent(verificationPath)
         ? json(verificationPath)
         : undefined;
+      validateForensics(attempt.vault, result);
       check(
         !verification ||
           (verification.id === result.id &&
-            verification.sourceDigest === result.finalDigest),
+            verification.sourceDigest === result.finalDigest &&
+            verification.forensicsDigest === result.forensicsDigest),
         'The independent verdict does not match this attempt.',
       );
       check(
@@ -547,6 +590,7 @@ if (operation === 'preflight') {
       'This attempt already has an independent verdict.',
     );
     const result = json(resultPath);
+    validateForensics(attempt.vault, result);
     const candidate = join(attempt.workspace, 'solution.mjs');
     const snapshot = readLocalFile(candidate, 65536);
     check(
@@ -574,14 +618,28 @@ if (operation === 'preflight') {
     } catch {
       /* A verifier failure cannot approve the candidate. */
     }
-    check(
+    const validVerdict =
       !outcome.error &&
-        !outcome.signal &&
-        verified?.mode === 'candidate-verification' &&
-        verified.id === plan.task &&
-        verified.sourceDigest === result.finalDigest &&
-        verdictChecks(verified) &&
-        outcome.status === (verified.passed ? 0 : 1),
+      !outcome.signal &&
+      verified?.mode === 'candidate-verification' &&
+      verified.id === plan.task &&
+      verified.sourceDigest === result.finalDigest &&
+      verdictChecks(verified) &&
+      outcome.status === (verified.passed ? 0 : 1);
+    if (semanticV2 && !validVerdict)
+      store(join(attempt.vault, `verification-failure-${randomUUID()}.json`), {
+        id: result.id,
+        attempt: selected,
+        planDigest: conditions.planDigest,
+        sourceDigest: result.finalDigest,
+        forensicsDigest: result.forensicsDigest,
+        observedAt: new Date().toISOString(),
+        status: 'invalid-verifier-result',
+        exitCode: outcome.status,
+        signal: outcome.signal,
+      });
+    check(
+      validVerdict,
       'The independent verifier did not produce a valid result.',
     );
     const acceptance = verified.checks.filter(
@@ -602,6 +660,9 @@ if (operation === 'preflight') {
       checks: verified.checks,
       verifiedAt: new Date().toISOString(),
       source: 'pinned-native-verifier',
+      ...(result.forensicsDigest
+        ? { forensicsDigest: result.forensicsDigest }
+        : {}),
     });
     process.stdout.write(
       `Independent verification ${verified.passed ? 'passed' : 'failed'} for ${selected}.\n`,
@@ -628,7 +689,7 @@ if (operation === 'preflight') {
   probeSandbox(
     binary,
     attempt.workspace,
-    [...protectedFiles, ...auditPaths()],
+    [...protectedFiles, ...auditPaths(), ...journalFiles],
     [vaultRoot, ...attested.map(({ vault }) => vault)],
   );
   const codex = codexDiagnostics(binary);
@@ -654,7 +715,13 @@ if (operation === 'preflight') {
     ...conditions,
     inputDigest: plan.inputDigest,
     timeoutMs: plan.timeoutMs,
-    strategy: attempt.mode === 'progress' ? 'progress-v1' : 'identity',
+    strategy:
+      attempt.mode === 'progress'
+        ? semanticV2
+          ? 'progress-v2'
+          : 'progress-v1'
+        : 'identity',
+    ...(semanticV2 ? { semanticContract: 'progress-v2' } : {}),
   };
   const pending = join(attempt.vault, 'started.json');
   const previousAudits = new Set(readdirSync(attempt.vault));
@@ -691,6 +758,7 @@ if (operation === 'preflight') {
     ],
     true,
     (pid) => store(join(attempt.vault, 'child.json'), { id, pid }),
+    semanticV2,
   );
   const observed = await (async () => {
     try {
@@ -714,20 +782,84 @@ if (operation === 'preflight') {
     /* Unreadable audit evidence stays unknown. */
   }
   const expected = { prepare: 0, compile: 0, bundle: 0, finalize: 0 };
-  for (const line of captureSchema
-    .parse(json(attempt.capture))
-    .stdout.trimEnd()
-    .split(/\r?\n/))
+  const stdout = captureSchema.parse(json(attempt.capture)).stdout;
+  for (const line of stdout.trimEnd().split(/\r?\n/))
     expected[line.slice('[progress] '.length)]++;
+  const { forensics, ...observation } = observed ?? {};
+  let forensicStatus = 'unavailable';
+  let forensicsDigest;
+  if (semanticV2) {
+    try {
+      const incidents = [...(forensics?.incidents ?? [])];
+      const failure = !observed || observed.exitCode !== 0 || observed.timedOut;
+      const terminal = {
+        event: 'runner.closed',
+        observedAt: new Date().toISOString(),
+        process: observation.process ?? null,
+        exitCode: observation.exitCode ?? null,
+        timedOut: observation.timedOut ?? null,
+        stderr: observation.stderr ?? null,
+        stderrReasons: observation.stderrReasons ?? [],
+        auditDigest: sha256(JSON.stringify(audit)),
+      };
+      if (failure && !incidents.some(({ severity }) => severity === 'fatal'))
+        incidents.push({
+          id: 'runner-terminal',
+          observations: [],
+          kinds: ['execution'],
+          severity: 'fatal',
+        });
+      const trace = forensicChain(forensicScope(metadata), [
+        { event: 'runner.started', observedAt: started },
+        ...(forensics?.rows ?? []),
+        {
+          event: 'incident-summary',
+          incidents,
+          dropped: forensics?.dropped ?? null,
+        },
+        terminal,
+      ]);
+      const path = join(attempt.vault, 'forensics.json');
+      store(path, trace);
+      forensicsDigest = sha256(read(path, 2 * 1024 * 1024));
+      forensicStatus =
+        forensics &&
+        forensics.dropped === 0 &&
+        !observation.diagnostics?.outputInvalid &&
+        !observation.stderr?.truncated
+          ? 'complete'
+          : 'incomplete';
+      if (observation.tools && forensicStatus === 'complete')
+        observation.tools.errors = incidents.length;
+    } catch {
+      process.stderr.write(
+        'The forensic trace could not be stored. This trial is ineligible.\n',
+      );
+    }
+    if (observation.tools && forensicStatus !== 'complete')
+      observation.tools.errors = null;
+  }
   const record = {
     ...metadata,
     state: 'finished',
     runnerCompleted: observed !== null,
     durationMs,
     ...candidateFacts(attempt.workspace, plan.inputDigest),
-    observed,
+    observed: observed ? observation : null,
     audit,
-    expected,
+    expected: semanticV2 ? semanticFacts(stdout) : expected,
+    ...(semanticV2
+      ? {
+          forensicStatus,
+          forensicsDigest,
+          attemptedOriginal:
+            forensics?.rows.some(
+              ({ data }) =>
+                data.tool === 'agentcore_read_progress' &&
+                data.arguments?.view === 'original',
+            ) ?? null,
+        }
+      : {}),
     launchState: 'ended',
     protocolVerified: prior.mcp === 'local-stdio' ? true : 'unknown',
     usageProvenance: {

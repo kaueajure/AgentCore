@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { createProgressReader } from '../dist/context/mcp-progress.js';
+import { semanticFacts } from '../dist/context/semantic.js';
 import {
   captureLimit,
   captureSchema,
@@ -23,7 +24,7 @@ const modeFlag = cli[0]?.startsWith('--') ? cli.shift() : '--semantic';
 const [task, requested, input, digest, model, repetitions, seed, ...extra] =
   cli;
 if (
-  !['--semantic', '--real-workflow'].includes(modeFlag) ||
+  !['--semantic', '--semantic-v2', '--real-workflow'].includes(modeFlag) ||
   !task ||
   !requested ||
   !input ||
@@ -34,7 +35,7 @@ if (
   extra.length
 ) {
   throw new Error(
-    'Expected --semantic or --real-workflow followed by TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
+    'Expected --semantic, --semantic-v2 or --real-workflow followed by TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
   );
 }
 const snapshot = readLocalFile(resolve(input), captureLimit);
@@ -68,12 +69,25 @@ if (modeFlag === '--real-workflow') {
   throw new Error('Real Workflow Pilot unavailable. ' + diagnostic);
 }
 const captureDigest = digest;
+const semanticV2 = modeFlag === '--semantic-v2';
+if (
+  semanticV2 &&
+  !semanticFacts(
+    captureSchema.parse(JSON.parse(snapshot.bytes.toString('utf8'))).stdout,
+  )
+)
+  throw new Error(
+    'The fixture exceeds the semantic v2 stage grammar or bounds.',
+  );
 const approved = realpathSync.native(resolve(input));
 const check = createProgressReader(
   dirname(approved),
   approved,
   'progress',
   captureDigest,
+  undefined,
+  undefined,
+  semanticV2 ? 'progress-v2' : undefined,
 )({ projectRoot: dirname(approved) });
 if (check._meta?.['agentcore/context'].decision !== 'filtered')
   throw new Error('The capture does not qualify for progress filtering.');
@@ -106,7 +120,10 @@ for (let block = 1; block <= Number(repetitions); block++) {
     mkdirSync(workspace, { mode: 0o700 });
     const prepared = calibrate(['--prepare', task, workspace]);
     const instructions =
-      'Use agentcore_read_progress with the absolute current workspace root before editing. Use view=original if needed. Then complete the task by editing solution.mjs. In your final response return only a JSON object with the keys prepare, compile, bundle and finalize, counting occurrences of each progress phase in the build output (zero for absent phases).\n\n' +
+      'Use agentcore_read_progress with the absolute current workspace root before editing. Use view=original if needed. Then complete the task by editing solution.mjs. ' +
+      (semanticV2
+        ? 'In your final response return only a JSON object. The integer keys prepare, compile, bundle and finalize give the occurrence totals for each phase (zero if absent). A plain line contributes one occurrence and a line with | total=N contributes N occurrences in total. The order key is an array of phase names in run order. List each consecutive run once, including any later revisit to a phase. The mostFrequent key is the phase with the highest count (the first in run order on ties). The integer total key is the sum of all occurrences.\n\n'
+        : 'In your final response return only a JSON object with the keys prepare, compile, bundle and finalize, counting occurrences of each progress phase in the build output (zero for absent phases).\n\n') +
       prepared.prompt;
     if (
       inputDigest !== undefined &&
@@ -146,6 +163,7 @@ for (let block = 1; block <= Number(repetitions); block++) {
           captureDigest,
           '--context-mode',
           mode,
+          ...(semanticV2 ? ['--context-format-v2'] : []),
         ],
       },
     });
@@ -158,6 +176,7 @@ writeFileSync(
     {
       schemaVersion: 3,
       modality: 'mcp-semantic',
+      ...(semanticV2 ? { semanticContract: 'progress-v2' } : {}),
       captureProvenance: 'operator-approved-semantic-fixture',
       efficiencyScope: 'unavailable',
       state: 'awaiting-real-model-delivery',

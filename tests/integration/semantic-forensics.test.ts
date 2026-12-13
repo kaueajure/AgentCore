@@ -1,0 +1,304 @@
+import { expect, it } from 'vitest';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { observeExperiment } from '../../src/adapters/codex.js';
+import { sha256 } from '../../src/context/capture.js';
+import {
+  forensicChain,
+  verifyForensicChain,
+} from '../../src/context/forensic-chain.js';
+import { filterProgress } from '../../src/context/progress.js';
+import { semanticFacts } from '../../src/context/semantic.js';
+import { createProgressReader } from '../../src/context/mcp-progress.js';
+
+const original =
+  '[progress] compile\n'.repeat(5) +
+  '[progress] prepare\n'.repeat(2) +
+  '[progress] compile\n'.repeat(3) +
+  '[progress] finalize\n';
+const compact = filterProgress(
+  original,
+  0,
+  true,
+  'required',
+  'progress-v2',
+).output;
+const workspace = 'workspace-private';
+const tool = {
+  id: 'item_2',
+  type: 'mcp_tool_call',
+  server: 'agentcore',
+  tool: 'agentcore_read_progress',
+};
+const response = JSON.stringify({
+  schemaVersion: 1,
+  source: 'build-progress-v1',
+  complete: true,
+  exitCode: 0,
+  stdout: compact,
+  stderr: '',
+});
+const start = [
+  { type: 'thread.started', thread_id: 'fixture' },
+  { type: 'turn.started' },
+];
+const finish = { type: 'turn.completed' };
+const events = (...raw: unknown[]) => raw.map((v) => JSON.stringify(v));
+
+it('keeps the explicit default and restores the exact approved original via MCP', () => {
+  const directory = realpathSync.native(
+    mkdtempSync(join(tmpdir(), 'agentcore-format-test-')),
+  );
+  try {
+    const raw = JSON.stringify({ ...JSON.parse(response), stdout: original });
+    writeFileSync(join(directory, 'capture.json'), raw);
+    const tool = createProgressReader(
+      directory,
+      'capture.json',
+      'progress',
+      sha256(raw),
+      undefined,
+      undefined,
+      'progress-v2',
+    );
+    expect(tool({ projectRoot: directory }).content[0]?.text).toBe(response);
+    expect(
+      tool({ projectRoot: directory, view: 'original' }).content[0]?.text,
+    ).toBe(raw);
+    const mismatch = createProgressReader(
+      directory,
+      'capture.json',
+      'progress',
+      sha256('other'),
+      undefined,
+      undefined,
+      'progress-v2',
+    );
+    expect(mismatch({ projectRoot: directory })).toMatchObject({
+      isError: true,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('uses unambiguous totals, preserving recurring runs, ties and absent stages', () => {
+  expect(compact).toBe(
+    '[progress] compile | total=5\n[progress] prepare | total=2\n[progress] compile | total=3\n[progress] finalize\n',
+  );
+  const facts = semanticFacts(original);
+  expect(semanticFacts(compact)).toEqual(facts);
+  expect(facts).toEqual({
+    prepare: 2,
+    compile: 8,
+    bundle: 0,
+    finalize: 1,
+    order: ['compile', 'prepare', 'compile', 'finalize'],
+    mostFrequent: 'compile',
+    total: 11,
+  });
+  expect(
+    semanticFacts('[progress] bundle\n[progress] finalize')?.mostFrequent,
+  ).toBe('bundle');
+  expect(semanticFacts('[progress] compile | total=0')).toBeUndefined();
+  const legacy = filterProgress(original, 0, true, 'required');
+  expect(legacy.output).toContain('(repeated 5 times)');
+  expect(Buffer.byteLength(compact)).toBeLessThan(legacy.outputBytes);
+  expect(
+    filterProgress(original, 0, true, 'unavailable', 'progress-v2').output,
+  ).toBe(original);
+});
+
+it('keeps scoped public chronology and excludes private messages, paths and outputs', async () => {
+  const privateText = 'secret@example.test sk-synthetic-credential';
+  const result = await observeExperiment(
+    events(
+      ...start,
+      {
+        type: 'item.started',
+        item: {
+          ...tool,
+          arguments: {
+            projectRoot: workspace,
+            view: 'default',
+            ignored: privateText,
+          },
+        },
+      },
+      {
+        type: 'item.completed',
+        item: {
+          ...tool,
+          status: 'completed',
+          result: { content: [{ type: 'text', text: response }] },
+        },
+      },
+      {
+        type: 'item.completed',
+        item: { id: 'item_3', type: 'reasoning', text: privateText },
+      },
+      {
+        type: 'item.completed',
+        item: {
+          id: 'item_4',
+          type: 'agent_message',
+          text: 'I will check the original ' + privateText,
+        },
+      },
+      {
+        type: 'item.started',
+        item: {
+          ...tool,
+          id: 'item_5',
+          arguments: { projectRoot: workspace, view: 'original' },
+        },
+      },
+      {
+        type: 'item.completed',
+        item: {
+          id: 'item_6',
+          type: 'agent_message',
+          text: JSON.stringify(semanticFacts(compact)),
+        },
+      },
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  expect(result.forensics?.rows[2]?.data).toMatchObject({
+    callId: 'item_2',
+    arguments: { projectRoot: 'workspace', view: 'default' },
+  });
+  expect(result.forensics?.rows[3]?.data).toMatchObject({
+    response: { digest: sha256(response), body: { stdout: compact } },
+  });
+  expect(result.forensics?.rows[4]?.data).toMatchObject({
+    excerpt: 'i will check the original … …',
+  });
+  expect(result.forensics?.rows[5]?.data).toMatchObject({
+    arguments: { view: 'original' },
+  });
+  expect(result.progress?.interpretation).toEqual(semanticFacts(compact));
+  expect(result.progress?.interpretationFollowsResponse).toBe(false);
+  expect(JSON.stringify(result.forensics)).not.toMatch(
+    /secret@example|sk-synthetic|workspace-private|reasoning/,
+  );
+  const scope = {
+    attemptId: 'plan-trial',
+    planDigest: 'plan',
+    workspaceDigest: 'work',
+  };
+  const chain = forensicChain(scope, result.forensics!.rows);
+  expect(verifyForensicChain(chain, scope)).toBe(true);
+  expect(verifyForensicChain(chain, { ...scope, attemptId: 'other' })).toBe(
+    false,
+  );
+  chain.entries.reverse();
+  expect(verifyForensicChain(chain, scope)).toBe(false);
+});
+
+it('merges only explicitly linked errors and keeps unlinked retries distinct', async () => {
+  const failure = {
+    type: 'item.completed',
+    item: {
+      id: 'item_3',
+      type: 'command_execution',
+      status: 'failed',
+      exit_code: 1,
+    },
+  };
+  const retry = {
+    type: 'error',
+    error: { code: 'ECONNRESET', message: 'connection reset' },
+  };
+  const observed = await observeExperiment(
+    events(
+      ...start,
+      failure,
+      failure,
+      { type: 'error', error: { item_id: 'item_3', incident_id: 'example' } },
+      { type: 'error', error: { incident_id: 'example' } },
+      retry,
+      retry,
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  expect(observed.tools?.errors).toBe(3);
+  expect(observed.forensics?.incidents).toMatchObject([
+    {
+      observations: [4, 6, 7, 8],
+      kinds: ['tool', 'execution'],
+      severity: 'recoverable',
+    },
+    { observations: [9], kinds: ['transport'] },
+    { observations: [10], kinds: ['transport'] },
+  ]);
+});
+
+it('retains evidence before transport failure and distinguishes invalid events and fatal turns', async () => {
+  async function* broken() {
+    yield* events(...start);
+    yield '{"type":';
+    throw new Error('private output');
+  }
+  const transport = await observeExperiment(broken(), true, workspace);
+  expect(transport.tools).toBeNull();
+  expect(transport.forensics?.incidents).toMatchObject([
+    { kinds: ['protocol'] },
+    { kinds: ['transport'], severity: 'fatal' },
+  ]);
+  const fatal = await observeExperiment(
+    events(...start, { type: 'turn.failed' }),
+    true,
+    workspace,
+  );
+  expect(fatal.forensics?.incidents).toMatchObject([
+    { kinds: ['execution'], severity: 'fatal' },
+  ]);
+});
+
+it('keeps the base observation when forensic projection rejects a field', async () => {
+  const observed = await observeExperiment(
+    events(...start, { type: 'error', incident_id: 99 }, finish),
+    true,
+    workspace,
+  );
+  expect(observed.capture?.outcome).toBe('completed');
+  expect(observed.diagnostics.outputInvalid).toBe(false);
+  expect(observed.forensics?.dropped).toBe(1);
+  expect(observed.forensics?.rows[2]?.event).toBe('protocol.unprojected-event');
+});
+
+it('redacts a response outside the approved grammar and bounds oversized journals', async () => {
+  const rawBody = 'PRIVATE BODY';
+  const observed = await observeExperiment(
+    events(
+      ...start,
+      {
+        type: 'item.completed',
+        item: {
+          ...tool,
+          status: 'completed',
+          result: { content: [{ type: 'text', text: rawBody }] },
+        },
+      },
+      ...Array.from({ length: 550 }, () => ({
+        type: 'item.started',
+        item: tool,
+      })),
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  expect(observed.forensics?.rows[2]?.data).toMatchObject({
+    response: { digest: sha256(rawBody), body: null },
+  });
+  expect(observed.forensics?.dropped).toBeGreaterThan(0);
+  expect(observed.forensics?.rows.length).toBeLessThanOrEqual(512);
+  expect(JSON.stringify(observed.forensics)).not.toContain(rawBody);
+});

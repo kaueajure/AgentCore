@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { sha256 } from '../context/capture.js';
+import { legacyAnswer, semanticAnswer } from '../context/semantic.js';
+import { createCodexForensics } from './codex-forensics.js';
 import type { UsageSnapshot } from '../metrics/usage.js';
 import { classifyCodexFailure } from './codex-diagnostics.js';
 import type { CodexDiagnosticCode } from './codex-diagnostics.js';
@@ -138,7 +140,12 @@ function validSummary(result: unknown): boolean {
 export async function observeExperiment(
   lines: AsyncIterable<string | null> | Iterable<string | null>,
   observeProgress = false,
+  forensicWorkspace?: string,
 ) {
+  const forensic =
+    forensicWorkspace === undefined
+      ? undefined
+      : createCodexForensics(forensicWorkspace);
   const capture = createCodexCapture({
     countCommands: false,
     partialUsage: true,
@@ -159,7 +166,9 @@ export async function observeExperiment(
   let responseReceived = false;
   const progressCalls: { digest: string | null }[] = [];
   let progressAttempted = 0;
-  let interpretation: Record<string, number> | null = null;
+  let latestProgressReply = false;
+  let interpretation:
+    z.infer<typeof legacyAnswer> | z.infer<typeof semanticAnswer> | null = null;
   let interpretationObserved = false;
   let interpretationFollowsResponse = false;
   function note(value: unknown) {
@@ -180,122 +189,134 @@ export async function observeExperiment(
     );
     if (reason) reasons.add(reason);
   }
-  for await (const line of lines) {
-    if (line === null || ++events > 32768) {
-      invalid = true;
-      continue;
-    }
-    if (!line.trim()) continue;
-    try {
-      const raw: unknown = JSON.parse(line);
-      const event = z
-        .object({
-          type: z.string(),
-          item: z.unknown().optional(),
-          message: z.unknown().optional(),
-          error: z.unknown().optional(),
-        })
-        .parse(raw);
-      capture.add(raw);
-      if (event.type === 'turn.started') turnStarted = true;
-      if (event.type === 'turn.completed') modelFinished = true;
-      if (event.type === 'turn.failed') modelFinished = false;
-      if (event.type === 'error' || event.type === 'turn.failed') {
-        errors++;
-        note(event.error);
-        note(event.message);
+  try {
+    for await (const line of lines) {
+      if (line === null || ++events > 32768) {
+        if (!invalid) forensic?.protocolFailure();
+        invalid = true;
+        continue;
       }
-      if (event.type === 'item.started' || event.type === 'item.completed') {
-        const observed = item.parse(event.item);
-        const summary =
-          observed.type === 'mcp_tool_call' &&
-          observed.server === 'agentcore' &&
-          observed.tool === 'agentcore_summary';
-        if (toolKinds.has(observed.type) || observed.type === 'agent_message')
-          modelOutputObserved = true;
-        if (
-          observeProgress &&
-          event.type === 'item.completed' &&
-          observed.type === 'agent_message'
-        ) {
-          interpretationObserved = true;
-          interpretationFollowsResponse = progressCalls.some(
-            ({ digest }) => digest !== null,
-          );
-          try {
-            interpretation = z
-              .strictObject({
-                prepare: count,
-                compile: count,
-                bundle: count,
-                finalize: count,
-              })
-              .parse(JSON.parse(observed.text ?? ''));
-          } catch {
-            interpretation = null;
-          }
+      if (!line.trim()) continue;
+      try {
+        const raw: unknown = JSON.parse(line);
+        const event = z
+          .object({
+            type: z.string(),
+            item: z.unknown().optional(),
+            message: z.unknown().optional(),
+            error: z.unknown().optional(),
+          })
+          .parse(raw);
+        capture.add(raw);
+        if (event.type === 'turn.started') turnStarted = true;
+        if (event.type === 'turn.completed') modelFinished = true;
+        if (event.type === 'turn.failed') modelFinished = false;
+        if (event.type === 'error' || event.type === 'turn.failed') {
+          errors++;
+          note(event.error);
+          note(event.message);
         }
-        if (
-          observeProgress &&
-          observed.type === 'mcp_tool_call' &&
-          observed.server === 'agentcore' &&
-          observed.tool === 'agentcore_read_progress'
-        ) {
-          interpretationFollowsResponse = false;
-          if (event.type === 'item.started') progressAttempted++;
-          else {
-            const content = summaryResult.safeParse(observed.result);
-            progressCalls.push({
-              digest:
+        if (event.type === 'item.started' || event.type === 'item.completed') {
+          const observed = item.parse(event.item);
+          const summary =
+            observed.type === 'mcp_tool_call' &&
+            observed.server === 'agentcore' &&
+            observed.tool === 'agentcore_summary';
+          if (toolKinds.has(observed.type) || observed.type === 'agent_message')
+            modelOutputObserved = true;
+          if (
+            observeProgress &&
+            event.type === 'item.completed' &&
+            observed.type === 'agent_message'
+          ) {
+            interpretationObserved = true;
+            interpretationFollowsResponse = forensic
+              ? latestProgressReply &&
+                progressCalls.length === progressAttempted
+              : progressCalls.some(({ digest }) => digest !== null);
+            try {
+              interpretation = z
+                .union([legacyAnswer, semanticAnswer])
+                .parse(JSON.parse(observed.text ?? ''));
+            } catch {
+              interpretation = null;
+            }
+          }
+          if (
+            observeProgress &&
+            observed.type === 'mcp_tool_call' &&
+            observed.server === 'agentcore' &&
+            observed.tool === 'agentcore_read_progress'
+          ) {
+            interpretationFollowsResponse = false;
+            latestProgressReply = false;
+            if (event.type === 'item.started') progressAttempted++;
+            else {
+              const content = summaryResult.safeParse(observed.result);
+              progressCalls.push({
+                digest:
+                  observed.status === 'completed' &&
+                  observed.error == null &&
+                  content.success &&
+                  content.data.isError !== true
+                    ? sha256(content.data.content[0]!.text)
+                    : null,
+              });
+              latestProgressReply = progressCalls.at(-1)?.digest != null;
+            }
+          }
+          if (summary) {
+            callAttempted = true;
+            if (event.type === 'item.completed') {
+              callCompleted = true;
+              responseReceived ||=
                 observed.status === 'completed' &&
                 observed.error == null &&
-                content.success &&
-                content.data.isError !== true
-                  ? sha256(content.data.content[0]!.text)
-                  : null,
+                validSummary(observed.result);
+              note(observed.error);
+            }
+          }
+          if (observed.type === 'error')
+            note((event.item as { message?: unknown }).message);
+        }
+        if (event.type === 'item.completed') {
+          const observed = item.parse(event.item);
+          if (observed.type === 'error') errors++;
+          if (observed.id && toolKinds.has(observed.type)) {
+            const failed =
+              observed.status === 'failed' ||
+              observed.error != null ||
+              (observed.exit_code != null && observed.exit_code !== 0);
+            calls.set(observed.id, {
+              kind: observed.type,
+              failed,
+              summarySucceeded:
+                !failed &&
+                observed.type === 'mcp_tool_call' &&
+                observed.server === 'agentcore' &&
+                observed.tool === 'agentcore_summary' &&
+                observed.status === 'completed' &&
+                validSummary(observed.result),
             });
           }
         }
-        if (summary) {
-          callAttempted = true;
-          if (event.type === 'item.completed') {
-            callCompleted = true;
-            responseReceived ||=
-              observed.status === 'completed' &&
-              observed.error == null &&
-              validSummary(observed.result);
-            note(observed.error);
-          }
+        try {
+          forensic?.add(raw);
+        } catch {
+          forensic?.projectionFailure();
         }
-        if (observed.type === 'error')
-          note((event.item as { message?: unknown }).message);
+      } catch {
+        forensic?.protocolFailure();
+        invalid = true;
       }
-      if (event.type === 'item.completed') {
-        const observed = item.parse(event.item);
-        if (observed.type === 'error') errors++;
-        if (observed.id && toolKinds.has(observed.type)) {
-          const failed =
-            observed.status === 'failed' ||
-            observed.error != null ||
-            (observed.exit_code != null && observed.exit_code !== 0);
-          calls.set(observed.id, {
-            kind: observed.type,
-            failed,
-            summarySucceeded:
-              !failed &&
-              observed.type === 'mcp_tool_call' &&
-              observed.server === 'agentcore' &&
-              observed.tool === 'agentcore_summary' &&
-              observed.status === 'completed' &&
-              validSummary(observed.result),
-          });
-        }
-      }
-    } catch {
-      invalid = true;
     }
+  } catch (error) {
+    if (!forensic) throw error;
+    forensic.transportFailure();
+    invalid = true;
   }
   const items = [...calls.values()];
+  const forensics = forensic?.finish(!invalid && modelFinished === true);
   const tools = invalid
     ? null
     : {
@@ -303,7 +324,10 @@ export async function observeExperiment(
           .length,
         mcp: items.filter((value) => value.kind === 'mcp_tool_call').length,
         observedItems: items.length,
-        errors: errors + items.filter((value) => value.failed).length,
+        errors:
+          forensics && forensics.dropped === 0
+            ? forensics.incidents.length
+            : errors + items.filter((value) => value.failed).length,
         agentcoreSummarySucceeded: items.some(
           (value) => value.summarySucceeded,
         ),
@@ -330,9 +354,21 @@ export async function observeExperiment(
       : null;
   try {
     if (!invalid)
-      return { capture: capture.finish(), tools, diagnostics, progress };
+      return {
+        capture: capture.finish(),
+        tools,
+        diagnostics,
+        progress,
+        ...(forensics ? { forensics } : {}),
+      };
   } catch {
     /* Missing terminal events leave usage unavailable. */
   }
-  return { capture: null, tools, diagnostics, progress };
+  return {
+    capture: null,
+    tools,
+    diagnostics,
+    progress,
+    ...(forensics ? { forensics } : {}),
+  };
 }

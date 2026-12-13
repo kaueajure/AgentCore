@@ -1,6 +1,10 @@
 import type { ContextCapture } from './capture.js';
-import { filterProgress, progressStrategy } from './progress.js';
-import type { FilterResult } from './progress.js';
+import {
+  explicitProgressStrategy,
+  filterProgress,
+  progressStrategy,
+} from './progress.js';
+import type { FilterResult, ProgressFormat } from './progress.js';
 
 interface ContextStrategy {
   id: string;
@@ -10,7 +14,11 @@ interface ContextStrategy {
   loss: string;
   recovery: 'original-view';
   reversibleFromOutput: boolean;
-  run: (capture: ContextCapture, enabled: boolean) => FilterResult;
+  run: (
+    capture: ContextCapture,
+    enabled: boolean,
+    format?: ProgressFormat,
+  ) => FilterResult;
 }
 
 export const approvedProgress: ContextStrategy = {
@@ -24,7 +32,7 @@ export const approvedProgress: ContextStrategy = {
   loss: 'Repeated lines are elided in the compact view',
   recovery: 'original-view',
   reversibleFromOutput: false,
-  run: (capture, enabled) =>
+  run: (capture, enabled, format = progressStrategy) =>
     filterProgress(
       capture.stdout,
       capture.complete &&
@@ -34,5 +42,15 @@ export const approvedProgress: ContextStrategy = {
         : null,
       enabled && capture.source === 'build-progress-v1',
       'required',
+      format,
     ),
+};
+
+export const explicitProgress: ContextStrategy = {
+  ...approvedProgress,
+  id: explicitProgressStrategy,
+  transforms:
+    'Adjacent identical progress lines into a stage and an explicit total',
+  run: (capture, enabled) =>
+    approvedProgress.run(capture, enabled, explicitProgressStrategy),
 };

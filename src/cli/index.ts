@@ -221,6 +221,10 @@ export async function runCli(
       },
       'identity',
     )
+    .option(
+      '--context-format-v2',
+      'Use explicit total counts for the semantic pilot',
+    )
     .action(
       async (
         options: ProjectOptions & {
@@ -230,6 +234,7 @@ export async function runCli(
           contextSha256?: string;
           contextVault?: string;
           contextPilotRoot?: string;
+          contextFormatV2?: boolean;
         },
       ) => {
         try {

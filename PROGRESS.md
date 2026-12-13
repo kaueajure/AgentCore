@@ -1,5 +1,14 @@
 # Progress
 
+## V5.1 forensic instrumentation and explicit-count pilot
+
+- The historical audit matched the two compact deliveries and subsequent original-view requests. Intermediate public messages and raw error events were unavailable, so the cause of recovery and any duplicate incidents remain unknown. Those records were left intact. [Historical forensic report](docs/semantic-pilot-forensics.md)
+- Added opt-in `--semantic-v2` with explicit run totals, chronological privacy-filtered client evidence, timestamped MCP audit metadata, a scoped digest chain and independent delivery, semantics, compact-only, recovery, task and eligibility indicators. The new incident counter merges observations only when an explicit call or incident identity links them. Legacy replay and historical counts retain their original semantics.
+- On the approved fixture, serialized MCP content measured 319 bytes for Identity, 238 for `progress-v1`, 247 for the tested `total_occurrences=N` spelling and 211 for `progress-v2` with `total=N`. The local original-view result remained 319 bytes with the same digest. These measurements describe MCP content.
+- The second plan used the previously approved synthetic fixture `ef98d687669ad91703d0334528de7800329c5261431048fa1a294c7e82de1aac`, four planned attempts of `sqlite-rollback`, requested model `gpt-6.2-sol` and 180 seconds per attempt. Final plan SHA-256 `72e825fae9dd338a75486606c2857e8931cebb4f80e8d71e65e7f69fc0e9ba43`. The order is `1-progress`, `1-identity`, `2-identity`, `2-progress`. Preflight passed in all four Windows workspaces using Codex CLI 0.177.3. The catalog listed the requested model. No model turns began.
+- Windows local validation passed clean install, typecheck, lint, formatting, build, native verifier calibration, context suite with Codex CLI 0.177.3, installed package smoke and `git diff --check`. Vitest reported 107 passing tests and one platform skip. The updated CLI read all four historical verdicts and their unchanged legacy error counts.
+- The six hosted jobs passed on reference commit `2ec1b64`. The modified working tree awaits its own hosted run. [Reference CI](https://github.com/kaueajure/AgentCore/actions/runs/49148609970)
+
 ## V5 live MCP Semantic Pilot
 
 - On 2026-12-13, the operator separately authorized four live attempts on the checked plan `7590f760bdd7ff16ac351adc47a33f6becefa22180881fc2a96314a4591ed373` using included usage and confirmed automatic reload was disabled. The read-only account checks before each launch and after the final attempt reported zero purchased credits. The primary and secondary usage windows read 48%/43% before the first launch and 68%/46% at the final check. These are account snapshots, with no attribution to a specific attempt.
