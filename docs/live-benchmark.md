@@ -89,25 +89,50 @@ The SWE-bench candidates remain reference material. The current operating constr
 
 ## Paired progress pilot
 
-The Codex MCP optimization candidate serves an operator-approved progress capture with the same tool and prompt in both arms. Identity returns the complete approved capture. Progress returns the compact view and provides an exact original on demand. The ordinary experiment runner keeps the AgentCore arm unavailable. [Strategy and contract](context-filtering.md#experimental-progress-tool)
+The **MCP Semantic Pilot** uses an operator-approved fixture to test whether an agent can interpret a compact MCP response. The fixture is unrelated to the coding task's acceptance checks. Identity returns the intact fixture. Progress returns the compact view and provides exact recovery on demand. Two pairs support a feasibility check, and the historical baseline stays separate because it used a different prompt and tool surface.
 
-Build the CLI and prepare pairs in a new directory outside your repositories. The script calibrates the existing verifier, pins task, prompt and reviewed capture digests, and creates a fresh workspace and external vault per attempt. Two pairs use both orders once. Four and six pairs also balance the first arm. Provide an eligible capture from the intended workflow. `gpt-6.2-sol` was the model requested in the historical baseline. Confirm account availability before authorizing a new run.
+The **Real Workflow Pilot** requires evidence produced by a task-linked development command and an eligible transformation. The current workflow producer runs the pinned native verifier on the exact initial `solution.mjs` and records the actual failing acceptance check and passing regression check, with the source, capture and verifier digests. These diagnostics are necessary to the task and have no eligible `progress-v1` transformation. `--real-workflow` fails before creating a plan, including when given a fixture. The ordinary experiment runner continues to gate the AgentCore arm. [Strategy and contract](context-filtering.md#experimental-progress-tool)
+
+### Local preparation
+
+From a built checkout, use a new semantic plan directory outside your repositories. Review the whole capture before approving its hash. Schema v3 records the modality, provenance and unavailable efficiency scope. Existing v2 plans remain historical and require a new plan for the revised pilot.
 
 ```sh
 npm run build
-node scripts/prepare-context-pilot.mjs sqlite-rollback NEW_PLAN_DIRECTORY REVIEWED_CAPTURE.json APPROVED_SHA256 gpt-6.2-sol 2 seed-1
+node scripts/prepare-context-pilot.mjs --semantic sqlite-rollback NEW_PLAN_DIRECTORY REVIEWED_FIXTURE.json APPROVED_SHA256 gpt-6.2-sol 2 seed-1
 node scripts/run-context-pilot.mjs preflight NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH
 ```
 
-Preflight runs the exact local sandbox profile in each workspace, confirms the workspace is writable, and requires denied reads and write opens for the source capture and copies, the verifier and the plan and prompt. It also checks vault directory listing is denied, exercises both MCP views over stdio and stores the Codex binary, toolkit, plan and verifier digests. It never starts a model. Confirm the same plan on every run and keep the plan and vault under operator control. Unix file permissions apply between OS users. On Windows, the validated model-shell boundary is the Codex sandbox. Use appropriate local Windows ACLs if other local users have access to the directory.
+For a repeatable local Windows check with the official binary, set `$codex` to the absolute path to the desired Codex CLI executable and run `npm run test:context -- $codex`. It creates a synthetic fixture, checks the task-linked workflow source, and removes its temporary files. For a persistent local workflow capture, create a new empty `TASK_WORKSPACE` and then run:
 
-After explicit usage authorization, run one fresh attempt at a time, following the array order in `plan.json`. Replace `ATTEMPT` with the workspace basename, such as `1-identity` or `1-progress`. The command uses invocation-scoped MCP configuration, the same prompt and 180-second timeout, and ChatGPT authentication. It writes an exclusive attempt marker before launch and records terminal evidence in the vault. A marker without a result records an interrupted attempt. Preserve it and prepare a fresh plan to repeat the full schedule. Review `solution.mjs` as executable code before running the independent verifier. The verifier runs that reviewed candidate locally and saves its verdict and regression checks separately.
+```sh
+node scripts/check-native-pilot.mjs --prepare sqlite-rollback TASK_WORKSPACE
+node scripts/capture-workflow-pilot.mjs sqlite-rollback TASK_WORKSPACE NEW_PRIVATE_OUTPUT_DIRECTORY
+```
+
+Preflight uses the same permission profile in every workspace and verifies accessible workspace writes and denied reads and write opens on protected files, including the capture and existing MCP audit files. It probes both directory listing and file creation in the vault, exercises both MCP views and checks the corresponding catalog and result audits. Each attempt pins the same requested model, prompt, capture, initial task, timeout, tool, verifier, software and permission profile. Separate workspaces and vaults prevent contamination. Each pair alternates arm order. Preflight makes no model requests. [Windows and sandbox boundaries](context-filtering.md#protected-pilot-storage)
+
+### Authorized execution and evidence
+
+After explicit usage authorization, run one fresh attempt at a time in the array order in `plan.json`. Replace `ATTEMPT` with the workspace basename, such as `1-identity` or `1-progress`. The command uses invocation-scoped MCP configuration, the fixed 180-second timeout and ChatGPT authentication. Review `solution.mjs` as executable code before running the independent verifier.
 
 ```sh
 node scripts/run-context-pilot.mjs run NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT --authorize-live
 node scripts/run-context-pilot.mjs verify NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT --reviewed-candidate
+node scripts/run-context-pilot.mjs show NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT
 ```
 
-The evidence distinguishes the approved artifact, the MCP-prepared reply, the completed CLI tool result with matching digest, the model's phase counts and independent task acceptance. A compact response digest plus correct phase counts supports a behavioral delivery inference. The authenticated provider request body remains unavailable through this CLI instrumentation, and `providerContextDelivery` remains `unavailable`. A scripted endpoint can inspect request forwarding for that transport only. The ordinary `experiment` runner keeps its treatment gate closed. The prepared two-block schedule checks feasibility with two paired repetitions.
+If a runner exits without a terminal result, use `node scripts/run-context-pilot.mjs recover NEW_PLAN_DIRECTORY/plan.json ABSOLUTE_CODEX_PATH ATTEMPT`. Recovery checks the recorded runner and any recorded Codex PID, writes an interrupted result or restores an already published result, and retains the start marker and audit. It launches no model and does not rerun the attempt. Preserve failed and interrupted attempts in the scheduled-attempt denominator. To repeat the schedule, prepare a new plan.
 
-For the later paired task runs, use the same pinned verifier with each reviewed candidate and record all misses, timeouts, retries, recoveries and tool calls. Compare only matched repetitions using the same inputs and decision rules. Report provider input and output tokens, cache reads separately, wall time, verified completion, regressions, errors and any independently attributable billed cost. Include recovery calls in the original attempt's usage. A byte delta is a measurement of content size. A synthetic capture is suitable for a transport check. Use a capture representative of the task before treating a comparison as evidence of workflow efficiency. Preserve the historical baseline separately because it used a different tool surface and prompt.
+| Evidence | Criterion |
+| --- | --- |
+| Protocol verified | Local preflight checks the catalog, both views and their audit records. |
+| Client delivery verified | The CLI completes the MCP result and the content digest matches the server audit. Discovery uses the separate catalog audit from the client's `tools/list` request. |
+| Behavioral interpretation verified | A later agent message reports the correct phase counts for the trial. The compact-only flag additionally requires zero original-view calls. |
+| Independent task verified | The pinned verifier approves the reviewed candidate digest. |
+| Provider context verified | Unavailable. The authenticated provider request body is outside this instrumentation. |
+| Efficiency comparison verified | Unavailable for the semantic modality and for the currently blocked workflow modality. |
+
+The runner separately records technical completion, model start and completion, MCP catalog and calls, client receipt, digest agreement, interpretation, candidate production and independent verification. The model-start state requires a CLI turn and subsequent output evidence. Missing evidence is `unknown`. Eligibility requires all checks, the planned primary view, interpretation after the response and a clean CLI exit. A rejected candidate remains a measured failure. Use `show` after verification to read eligibility with the independent verdict.
+
+Token counters come from Codex terminal JSONL. Report input, output and cache read separately, keeping missing counters unavailable. Report wall time, tool failures, recoveries and verifier outcomes per attempt. MCP byte counts measure returned content. Billed and estimated costs remain unavailable. Future efficiency comparisons require equivalent task-linked pairs and verified outcomes, with all scheduled failures retained.

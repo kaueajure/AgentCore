@@ -178,8 +178,12 @@ export function probeSandbox(
   f.writeFileSync(probe,'probe',{flag:'wx'});f.unlinkSync(probe);
   const denied=(run)=>{try{run();process.exitCode=9}catch(e){if(!['EACCES','EPERM','ENOENT'].includes(e.code)&&process.exitCode!==9)process.exitCode=8}};
   const [files,dirs]=JSON.parse(process.argv[1]);
-  for(const file of files){denied(()=>f.readFileSync(file));denied(()=>f.closeSync(f.openSync(file,'r+')))}
-  for(const dir of dirs)denied(()=>f.readdirSync(dir));`;
+  for(const file of files){denied(()=>f.readFileSync(file));denied(()=>{const fd=f.openSync(file,'r+');process.exitCode=9;f.closeSync(fd)})}
+  for(const dir of dirs){
+    denied(()=>f.readdirSync(dir));
+    const canary=join(dir,'.sandbox-probe-'+require('node:crypto').randomUUID());
+    denied(()=>{f.writeFileSync(canary,'probe',{flag:'wx'});process.exitCode=9;f.unlinkSync(canary)});
+  }`;
   try {
     execFileSync(
       binary,

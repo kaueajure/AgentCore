@@ -55,6 +55,7 @@ export function createProgressReader(
 ) {
   const connectionId = randomUUID();
   let count = 0;
+  let catalogAudited = false;
   let original: ContextCapture | undefined;
   let originalDigest: string | undefined;
   let vault: ReturnType<typeof openContextVault> | undefined;
@@ -88,7 +89,7 @@ export function createProgressReader(
     // An unreadable, redirected, oversized or malformed artifact cannot be delivered safely.
   }
 
-  return (input: unknown) => {
+  const read = (input: unknown) => {
     if (++count > requestLimit)
       return contextError('This connection reached the progress-read limit.');
     const args = request.safeParse(input);
@@ -156,4 +157,18 @@ export function createProgressReader(
       _meta: { 'agentcore/context': metadata },
     };
   };
+  return Object.assign(read, {
+    catalogServed() {
+      if (!original || !vault || catalogAudited) return;
+      vault.audit({
+        schemaVersion: 1,
+        event: 'catalog-served',
+        connectionId,
+        originalDigest,
+        mode,
+        tool: toolName,
+      });
+      catalogAudited = true;
+    },
+  });
 }

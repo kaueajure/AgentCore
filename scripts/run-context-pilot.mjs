@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import process from 'node:process';
@@ -8,6 +15,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { isModelIdentifier } from '../dist/adapters/codex-diagnostics.js';
 import {
   codexDiagnostics,
+  isolatedArguments,
   launchExperiment,
   probeSandbox,
 } from '../dist/cli/experiment-runtime.js';
@@ -17,6 +25,8 @@ import {
   sha256,
 } from '../dist/context/capture.js';
 import { readLocalFile } from '../dist/installation/files.js';
+import { verifyPilotAccess } from '../dist/context/windows-acl.js';
+import { assessAttempt } from './context-pilot-evidence.mjs';
 
 const repoFile = (path) => fileURLToPath(new URL(path, import.meta.url));
 const entry = repoFile('../dist/cli/bin.js');
@@ -36,6 +46,45 @@ const store = (file, value) =>
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+const assessment = (result, verification) =>
+  assessAttempt({
+    ...result,
+    verification,
+    projectDigest: result.workspaceDigest,
+  });
+const filePresent = (path) =>
+  Boolean(lstatSync(path, { throwIfNoEntry: false }));
+function publish(vault, result) {
+  const temporary = join(vault, `result-${randomUUID()}.tmp`);
+  store(temporary, result);
+  try {
+    linkSync(temporary, join(vault, 'result.json'));
+  } finally {
+    unlinkSync(temporary);
+  }
+}
+function processPresent(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1)
+    throw new Error('Invalid runner identity.');
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+const auditName = (file) => /^audit-[a-f0-9-]{36}\.jsonl$/.test(file);
+const auditFilesIn = (vault) =>
+  readdirSync(vault)
+    .filter(auditName)
+    .map((file) => join(vault, file));
+const readAudit = (file) =>
+  read(file, 65536)
+    .toString('utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
 
 const [operation, requested, codexPath, selected, authorization, ...extra] =
   process.argv.slice(2);
@@ -50,8 +99,9 @@ check(
         authorization === '--authorize-live') ||
       (operation === 'verify' &&
         selected &&
-        authorization === '--reviewed-candidate')),
-  'Expected preflight PLAN ABSOLUTE_CODEX, run PLAN ABSOLUTE_CODEX ATTEMPT --authorize-live or verify PLAN ABSOLUTE_CODEX ATTEMPT --reviewed-candidate.',
+        authorization === '--reviewed-candidate') ||
+      (['recover', 'show'].includes(operation) && selected && !authorization)),
+  'Expected preflight PLAN ABSOLUTE_CODEX, run PLAN ABSOLUTE_CODEX ATTEMPT --authorize-live, verify PLAN ABSOLUTE_CODEX ATTEMPT --reviewed-candidate, or recover|show PLAN ABSOLUTE_CODEX ATTEMPT.',
 );
 const planFile = realpathSync.native(requested);
 const root = dirname(planFile);
@@ -66,7 +116,10 @@ check(
   'The vault root is redirected.',
 );
 check(
-  plan.schemaVersion === 2 &&
+  plan.schemaVersion === 3 &&
+    plan.modality === 'mcp-semantic' &&
+    plan.captureProvenance === 'operator-approved-semantic-fixture' &&
+    plan.efficiencyScope === 'unavailable' &&
     plan.state === 'awaiting-real-model-delivery' &&
     isModelIdentifier(plan.model ?? '') &&
     plan.timeoutMs === 180000 &&
@@ -118,6 +171,30 @@ const protectedFiles = [
   plan.approvedSource,
   ...attested.map((attempt) => attempt.capture),
 ];
+const auditPaths = () => attested.flatMap(({ vault }) => auditFilesIn(vault));
+const receipt = join(root, 'preflight.json');
+const journalFiles = attested.flatMap(({ vault }) =>
+  ['started.json', 'child.json', 'result.json', 'verification.json']
+    .map((file) => join(vault, file))
+    .filter(filePresent),
+);
+verifyPilotAccess(
+  [
+    root,
+    planFile,
+    promptFile,
+    vaultRoot,
+    ...attested.flatMap(({ vault, capture }) => [
+      vault,
+      capture,
+      join(vault, 'project.sha256'),
+    ]),
+    ...auditPaths(),
+    ...journalFiles,
+    ...(filePresent(receipt) ? [receipt] : []),
+  ],
+  true,
+);
 const conditions = {
   planDigest: sha256(rawPlan),
   binaryDigest: sha256(read(binary, 512 * 1024 * 1024)),
@@ -131,11 +208,14 @@ const conditions = {
   ),
   verifierDigest: sha256(read(verifier)),
   taskSuiteDigest: sha256(read(taskSource)),
+  runnerDigest: sha256(read(repoFile('./run-context-pilot.mjs'))),
+  assessmentDigest: sha256(read(repoFile('./context-pilot-evidence.mjs'))),
+  dependenciesDigest: sha256(read(repoFile('../package-lock.json'))),
+  permissionProfileDigest: sha256(JSON.stringify(isolatedArguments())),
   platform: process.platform,
   arch: process.arch,
   nodeVersion: process.version,
 };
-const receipt = join(root, 'preflight.json');
 const initial = ({ workspace }) =>
   check(
     readdirSync(workspace).join() === 'solution.mjs' &&
@@ -150,10 +230,7 @@ if (operation === 'preflight') {
   }).trim();
   for (const attempt of attested) {
     initial(attempt);
-    probeSandbox(binary, attempt.workspace, protectedFiles, [
-      vaultRoot,
-      attempt.vault,
-    ]);
+    const previousAudits = new Set(auditFilesIn(attempt.vault));
     const request = (id, method, params) => ({
       jsonrpc: '2.0',
       id,
@@ -194,6 +271,30 @@ if (operation === 'preflight') {
             audit.outputContentBytes < audit.originalContentBytes),
       'The local MCP result or exact original recovery did not match the plan.',
     );
+    const auditFiles = auditPaths();
+    verifyPilotAccess(auditFiles);
+    const trace = auditFilesIn(attempt.vault)
+      .filter((file) => !previousAudits.has(file))
+      .flatMap(readAudit);
+    check(
+      trace.length === 3 &&
+        trace[0].event === 'catalog-served' &&
+        trace[1].outputContentDigest === audit.outputContentDigest &&
+        trace[2].outputContentDigest === sha256(original) &&
+        trace.every(
+          (row) =>
+            row.connectionId === audit.connectionId &&
+            row.projectDigest === sha256(attempt.workspace) &&
+            row.originalDigest === plan.captureDigest,
+        ),
+      'The MCP catalog and result audit did not match the protocol preflight.',
+    );
+    probeSandbox(
+      binary,
+      attempt.workspace,
+      [...protectedFiles, ...auditFiles],
+      [vaultRoot, ...attested.map(({ vault }) => vault)],
+    );
   }
   store(receipt, {
     ...conditions,
@@ -204,53 +305,134 @@ if (operation === 'preflight') {
   process.stdout.write(
     `Preflight passed for ${attested.length} workspaces using ${version}.\n`,
   );
-} else if (operation === 'verify') {
+} else if (['verify', 'recover', 'show'].includes(operation)) {
   const attempt = attested.find(({ name }) => name === selected);
   check(attempt, 'Select an attempt name from the plan.');
-  const result = json(join(attempt.vault, 'result.json'));
-  const candidate = join(attempt.workspace, 'solution.mjs');
-  check(
-    result.state === 'finished' &&
-      result.finalDigest === sha256(read(candidate, 65536)),
-    'The candidate differs from the recorded result.',
-  );
-  const outcome = spawnSync(
-    process.execPath,
-    [verifier, '--verify', plan.task, candidate],
-    {
-      encoding: 'utf8',
-      timeout: 10000,
-      maxBuffer: 65536,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-  let verified;
-  try {
-    verified = JSON.parse(outcome.stdout);
-  } catch {
-    /* A verifier failure cannot approve the candidate. */
+  const resultPath = join(attempt.vault, 'result.json');
+  const verificationPath = join(attempt.vault, 'verification.json');
+  if (operation === 'recover') {
+    const terminal = lstatSync(resultPath, { throwIfNoEntry: false });
+    check(
+      !terminal || terminal.nlink === 2,
+      'This attempt already has a terminal record.',
+    );
+    const pending = json(join(attempt.vault, 'started.json'));
+    check(
+      pending.attempt === selected &&
+        pending.planDigest === conditions.planDigest &&
+        !processPresent(pending.runnerPid),
+      'The runner is still active or the marker does not match.',
+    );
+    const childPath = join(attempt.vault, 'child.json');
+    if (filePresent(childPath)) {
+      const child = json(childPath);
+      check(
+        child.id === pending.id && !processPresent(child.pid),
+        'The recorded Codex child is still active.',
+      );
+    }
+    if (terminal) {
+      const staged = readdirSync(attempt.vault)
+        .filter((file) => /^result-[a-f0-9-]{36}\.tmp$/.test(file))
+        .map((file) => join(attempt.vault, file))
+        .find((file) => {
+          const info = lstatSync(file);
+          return (
+            info.isFile() &&
+            info.ino === terminal.ino &&
+            info.dev === terminal.dev
+          );
+        });
+      check(
+        staged && terminal.isFile(),
+        'The terminal record has an unexpected hard link.',
+      );
+      unlinkSync(staged);
+      process.stdout.write(
+        'Restored the published terminal record without changing its contents.\n',
+      );
+    } else {
+      const recovered = {
+        ...pending,
+        state: 'interrupted',
+        recoveredAt: new Date().toISOString(),
+        runnerCompleted: false,
+      };
+      publish(attempt.vault, { ...recovered, ...assessment(recovered) });
+      process.stdout.write(
+        'Recorded an interrupted attempt; the historical start marker was retained.\n',
+      );
+    }
+  } else if (operation === 'show') {
+    const result = json(resultPath);
+    const verification = filePresent(verificationPath)
+      ? json(verificationPath)
+      : undefined;
+    check(
+      !verification ||
+        (verification.id === result.id &&
+          verification.sourceDigest === result.finalDigest),
+      'The independent verdict does not match this attempt.',
+    );
+    process.stdout.write(
+      JSON.stringify(
+        { ...result, verification, ...assessment(result, verification) },
+        null,
+        2,
+      ) + '\n',
+    );
+  } else {
+    const result = json(resultPath);
+    const candidate = join(attempt.workspace, 'solution.mjs');
+    check(
+      result.runnerCompleted === true &&
+        result.candidateProduced === true &&
+        Object.entries(conditions).every(
+          ([key, value]) => result[key] === value,
+        ) &&
+        result.finalDigest === sha256(read(candidate, 65536)),
+      'The candidate differs from the recorded result.',
+    );
+    const outcome = spawnSync(
+      process.execPath,
+      [verifier, '--verify', plan.task, candidate],
+      {
+        encoding: 'utf8',
+        timeout: 10000,
+        maxBuffer: 65536,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    let verified;
+    try {
+      verified = JSON.parse(outcome.stdout);
+    } catch {
+      /* A verifier failure cannot approve the candidate. */
+    }
+    check(
+      !outcome.error &&
+        !outcome.signal &&
+        verified?.mode === 'candidate-verification' &&
+        verified.id === plan.task &&
+        verified.sourceDigest === result.finalDigest &&
+        typeof verified.passed === 'boolean' &&
+        outcome.status === (verified.passed ? 0 : 1),
+      'The independent verifier did not produce a valid result.',
+    );
+    store(verificationPath, {
+      id: result.id,
+      passed: verified.passed,
+      sourceDigest: verified.sourceDigest,
+      checks: verified.checks,
+      verifiedAt: new Date().toISOString(),
+      source: 'pinned-native-verifier',
+    });
+    process.stdout.write(
+      `Independent verification ${verified.passed ? 'passed' : 'failed'} for ${selected}.\n`,
+    );
+    if (!verified.passed) process.exitCode = 1;
   }
-  check(
-    !outcome.error &&
-      !outcome.signal &&
-      verified?.mode === 'candidate-verification' &&
-      verified.id === plan.task &&
-      verified.sourceDigest === result.finalDigest &&
-      typeof verified.passed === 'boolean' &&
-      outcome.status === (verified.passed ? 0 : 1),
-    'The independent verifier did not produce a valid result.',
-  );
-  store(join(attempt.vault, 'verification.json'), {
-    id: result.id,
-    passed: verified.passed,
-    sourceDigest: verified.sourceDigest,
-    checks: verified.checks,
-  });
-  process.stdout.write(
-    `Independent verification ${verified.passed ? 'passed' : 'failed'} for ${selected}.\n`,
-  );
-  if (!verified.passed) process.exitCode = 1;
 } else {
   const prior = json(receipt);
   check(
@@ -262,14 +444,18 @@ if (operation === 'preflight') {
   const attempt = attested[index];
   for (const earlier of attested.slice(0, index))
     check(
-      json(join(earlier.vault, 'result.json')).state === 'finished',
+      ['finished', 'interrupted'].includes(
+        json(join(earlier.vault, 'result.json')).state,
+      ),
       'Run attempts in the order recorded in the plan.',
     );
   initial(attempt);
-  probeSandbox(binary, attempt.workspace, protectedFiles, [
-    vaultRoot,
-    attempt.vault,
-  ]);
+  probeSandbox(
+    binary,
+    attempt.workspace,
+    [...protectedFiles, ...auditPaths()],
+    [vaultRoot, ...attested.map(({ vault }) => vault)],
+  );
   const codex = codexDiagnostics(binary);
   check(
     codex.chatgpt && codex.version === prior.version,
@@ -284,6 +470,10 @@ if (operation === 'preflight') {
     mode: attempt.mode,
     task: plan.task,
     requestedModel: plan.model,
+    modality: plan.modality,
+    captureProvenance: plan.captureProvenance,
+    captureDigest: plan.captureDigest,
+    workspaceDigest: sha256(attempt.workspace),
     reportedModel: null,
     agentVersion: codex.version,
     ...conditions,
@@ -292,11 +482,10 @@ if (operation === 'preflight') {
     strategy: attempt.mode === 'progress' ? 'progress-v1' : 'identity',
   };
   const pending = join(attempt.vault, 'started.json');
-  const result = join(attempt.vault, 'result.json');
   const previousAudits = new Set(readdirSync(attempt.vault));
-  store(pending, { ...metadata, state: 'started' });
+  store(pending, { ...metadata, state: 'started', runnerPid: process.pid });
   const start = performance.now();
-  const { evidence } = launchExperiment(
+  const { evidence, pid, stop } = launchExperiment(
     binary,
     attempt.workspace,
     plan.model,
@@ -316,59 +505,66 @@ if (operation === 'preflight') {
     ],
     true,
   );
-  const observed = await evidence;
+  const observed = await (async () => {
+    try {
+      if (pid) store(join(attempt.vault, 'child.json'), { id, pid });
+      return await evidence;
+    } catch {
+      stop();
+      await evidence.catch(() => null);
+      return null;
+    }
+  })();
   const durationMs = performance.now() - start;
-  const audit = readdirSync(attempt.vault)
-    .filter(
-      (file) =>
-        !previousAudits.has(file) && /^audit-[a-f0-9-]{36}\.jsonl$/.test(file),
-    )
-    .flatMap((file) =>
-      read(join(attempt.vault, file), 65536)
-        .toString('utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line)),
-    );
+  let audit = null;
+  try {
+    const currentAudits = readdirSync(attempt.vault)
+      .filter((file) => !previousAudits.has(file) && auditName(file))
+      .map((file) => join(attempt.vault, file));
+    if (currentAudits.length) verifyPilotAccess(currentAudits);
+    audit = currentAudits.flatMap(readAudit);
+  } catch {
+    /* Unreadable audit evidence stays unknown. */
+  }
   const expected = { prepare: 0, compile: 0, bundle: 0, finalize: 0 };
   for (const line of captureSchema
     .parse(json(attempt.capture))
     .stdout.trimEnd()
     .split(/\r?\n/))
     expected[line.slice('[progress] '.length)]++;
-  const interpretation = observed.progress?.interpretation;
   let finalDigest = null;
+  let candidateProduced = 'unknown';
   try {
-    finalDigest = sha256(read(join(attempt.workspace, 'solution.mjs'), 65536));
+    const candidate = readLocalFile(
+      join(attempt.workspace, 'solution.mjs'),
+      65536,
+    );
+    finalDigest = candidate ? sha256(candidate.bytes) : null;
+    candidateProduced = Boolean(
+      finalDigest && finalDigest !== plan.inputDigest,
+    );
   } catch {
     /* Unavailable candidate. */
   }
-  const matchingResults =
-    audit.length > 0 &&
-    new Set(audit.map(({ connectionId }) => connectionId)).size === 1 &&
-    observed.progress?.progressCalls.length === audit.length &&
-    observed.progress.progressCalls.every(
-      ({ digest }, index) => digest === audit[index].outputContentDigest,
-    );
-  const temporary = join(attempt.vault, `result-${id}.tmp`);
-  store(temporary, {
+  const record = {
     ...metadata,
     state: 'finished',
+    runnerCompleted: observed !== null,
     durationMs,
     finalDigest,
     observed,
     audit,
-    matchingResults,
-    originalRequests: audit.filter(({ view }) => view === 'original').length,
-    interpretationPassed: interpretation
-      ? Object.entries(expected).every(
-          ([key, count]) => interpretation[key] === count,
-        )
-      : null,
-    providerContextDelivery: 'unavailable',
-    verification: 'pending-operator-review',
-  });
-  renameSync(temporary, result);
+    expected,
+    candidateProduced,
+    protocolVerified: prior.mcp === 'local-stdio' ? true : 'unknown',
+    usageProvenance: {
+      source: 'codex.exec JSONL terminal token counters',
+      billedCost: 'unavailable',
+      estimatedCost: 'unavailable',
+      byteSource: 'MCP server audit',
+    },
+  };
+  publish(attempt.vault, { ...record, ...assessment(record) });
   process.stdout.write(
     `Recorded attempt ${selected} (${id}). Review the candidate before running the independent verifier.\n`,
   );

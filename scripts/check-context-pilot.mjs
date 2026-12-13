@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +17,11 @@ import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { sha256 } from '../dist/context/capture.js';
 import { probeSandbox } from '../dist/cli/experiment-runtime.js';
+import {
+  protectNewPilotDirectory,
+  verifyPilotAccess,
+} from '../dist/context/windows-acl.js';
+import './check-context-evidence.mjs';
 
 const root = mkdtempSync(
   join(realpathSync.native(tmpdir()), 'agentcore-context-'),
@@ -24,7 +31,7 @@ const captures = join(root, 'captures');
 const plan = join(root, 'plan');
 mkdirSync(project);
 mkdirSync(captures, { mode: 0o700 });
-const run = (script, args, timeout = 12000) =>
+const run = (script, args, timeout = 30000) =>
   spawnSync(
     process.execPath,
     [fileURLToPath(new URL(script, import.meta.url)), ...args],
@@ -97,20 +104,27 @@ try {
   );
   assert.equal(existsSync(rejected), false);
   assert.equal(runCapture(join(project, 'capture.json'), '').status, 1);
-  const prepare = (digest) =>
+  const prepare = (digest, modality = '--semantic', sourceFile = file) =>
     run('./prepare-context-pilot.mjs', [
+      modality,
       'sqlite-rollback',
       plan,
-      file,
+      sourceFile,
       digest,
       'gpt-6.2-sol',
       '2',
       'local-check',
     ]);
   assert.equal(prepare('0'.repeat(64)).status, 1);
+  assert.match(
+    prepare(collected.sha256, '--real-workflow').stderr,
+    /Real Workflow Pilot unavailable/,
+  );
   checked(prepare(collected.sha256));
   const planFile = join(plan, 'plan.json');
   const prepared = json(planFile);
+  assert.equal(prepared.modality, 'mcp-semantic');
+  assert.equal(prepared.efficiencyScope, 'unavailable');
   assert.equal(prepared.attempts.length, 4);
   assert.notEqual(prepared.attempts[0].mode, prepared.attempts[2].mode);
   for (const attempt of prepared.attempts) {
@@ -119,6 +133,57 @@ try {
     assert.equal(
       sha256(readFileSync(join(attempt.workspace, 'solution.mjs'))),
       prepared.inputDigest,
+    );
+  }
+  const first = prepared.attempts[0];
+  const workflowDirectory = join(root, 'workflow');
+  const workflow = JSON.parse(
+    checked(
+      run('./capture-workflow-pilot.mjs', [
+        'sqlite-rollback',
+        first.workspace,
+        workflowDirectory,
+      ]),
+    ),
+  );
+  assert.equal(workflow.modality, 'real-workflow');
+  assert.equal(workflow.initialDigest, prepared.inputDigest);
+  assert.deepEqual(
+    workflow.checks.map(({ passed }) => passed),
+    [false, true],
+  );
+  assert.match(
+    prepare(
+      workflow.captureDigest,
+      '--real-workflow',
+      join(workflowDirectory, 'workflow.json'),
+    ).stderr,
+    /acceptance and regression diagnostics/,
+  );
+  assert.match(
+    prepare(
+      workflow.captureDigest,
+      '--semantic',
+      join(workflowDirectory, 'workflow.json'),
+    ).stderr,
+    /does not qualify for progress filtering/,
+  );
+  if (process.platform === 'win32') {
+    const privateDirectory = join(root, 'windows-acl');
+    mkdirSync(privateDirectory);
+    protectNewPilotDirectory(privateDirectory);
+    verifyPilotAccess([privateDirectory], true);
+    const icacls = join(process.env.SystemRoot, 'System32', 'icacls.exe');
+    checked(
+      spawnSync(icacls, [privateDirectory, '/grant', '*S-1-1-0:(OI)(CI)R'], {
+        encoding: 'utf8',
+        timeout: 10000,
+        windowsHide: true,
+      }),
+    );
+    assert.throws(
+      () => verifyPilotAccess([privateDirectory], true),
+      /ACL could not be confirmed/,
     );
   }
   const codex = process.argv[2];
@@ -134,6 +199,57 @@ try {
       ),
     );
   }
+  const modeName = `${first.block}-${first.mode}`;
+  const markerFile = join(first.vault, 'started.json');
+  const marker = {
+    attempt: modeName,
+    id: 'interrupted-fixture',
+    planDigest: sha256(readFileSync(planFile)),
+    runnerPid: process.pid,
+  };
+  writeFileSync(markerFile, JSON.stringify(marker));
+  const recover = () =>
+    run('./run-context-pilot.mjs', [
+      'recover',
+      planFile,
+      codex ?? process.execPath,
+      modeName,
+    ]);
+  assert.match(recover().stderr, /runner is still active/);
+  const ended = spawnSync(process.execPath, ['-e', ''], {
+    timeout: 10000,
+    windowsHide: true,
+  });
+  assert.equal(ended.status, 0);
+  marker.runnerPid = ended.pid;
+  writeFileSync(markerFile, JSON.stringify(marker));
+  checked(recover());
+  assert.deepEqual(json(markerFile), marker);
+  const recovered = JSON.parse(
+    checked(
+      run('./run-context-pilot.mjs', [
+        'show',
+        planFile,
+        codex ?? process.execPath,
+        modeName,
+      ]),
+    ),
+  );
+  assert.equal(recovered.state, 'interrupted');
+  assert.equal(recovered.states.runnerCompleted, false);
+  assert.equal(recovered.states.modelCompleted, 'unknown');
+  assert.equal(recovered.experimentalEligibility.eligible, false);
+  assert.match(recover().stderr, /terminal record/);
+  const resultFile = join(first.vault, 'result.json');
+  const staged = join(
+    first.vault,
+    'result-12345678-1234-1234-1234-123456789abc.tmp',
+  );
+  const contents = readFileSync(resultFile);
+  linkSync(resultFile, staged);
+  assert.match(checked(recover()), /Restored the published terminal record/);
+  assert.equal(existsSync(staged), false);
+  assert.deepEqual(readFileSync(resultFile), contents);
   assert.equal(
     run('./run-context-pilot.mjs', [
       'run',

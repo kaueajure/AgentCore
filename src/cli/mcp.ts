@@ -163,6 +163,7 @@ export async function serveMcp(
       reply(id, {
         result: { tools: progress ? [tool, progressTool] : [tool] },
       });
+      progress?.catalogServed();
       trace?.('listed');
     } else if (method === 'tools/call') {
       const call = z

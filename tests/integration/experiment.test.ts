@@ -233,6 +233,9 @@ it('records progress result digests and interpretation counters without result b
     progressAttempted: 1,
     progressCalls: [{ digest: sha256(text) }, { digest: null }],
     interpretation: counts,
+    interpretationObserved: true,
+    interpretationFollowsResponse: true,
+    turnStarted: true,
   });
   expect(observed.capture?.snapshot.values.input_tokens).toBeNull();
   expect(JSON.stringify(observed)).not.toContain(text);

@@ -26,6 +26,12 @@ From a built checkout, run `node scripts/capture-context.mjs PROJECT NEW_CAPTURE
 
 The combined stream and serialized envelope each have a 256 KiB cap. Overflow or invalid UTF-8 rejects the capture. At timeout the producer terminates the direct child and closes its pipes. Independently spawned processes may outlive their parent, so use an operator-controlled workflow and clean up its children according to that workflow. A bounded partial result carries an incomplete status and is ineligible for transformation.
 
+## Protected pilot storage
+
+On Windows, preparation applies a protected DACL to the new plan root before it creates any capture copies, prompt or audit data. It grants inheritable access to the current user SID and Local System only. Preparation and execution validate ownership and ACL entries on the plan, vault, captures and existing audit files. The task-linked capture producer applies the same protection to its new output directory. Keep externally supplied fixtures in an operator-controlled directory. Place the pilot under a parent directory controlled by the operator. Privileged administrators can take ownership, and processes running as the operator retain local access. [Microsoft PowerShell ACL documentation](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/set-acl?view=powershell-5.1)
+
+The Codex sandbox is a separate boundary for commands executed by the agent. Preflight checks that the agent shell can write in the assigned workspace and is denied capture and audit reads, write opens, vault listing and vault file creation. The MCP server runs as the operator, reads only the pinned capture and offers controlled recovery. Unix pilot storage uses owner-only directory and file modes. Local ACL checks and sandbox probes cover different access paths.
+
 ## Compare the filter with identity
 
 From a built checkout:

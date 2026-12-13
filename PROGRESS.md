@@ -1,5 +1,13 @@
 # Progress
 
+## Paired pilot validity and task-linked capture
+
+- Audited clean commit `67662a4d`. Its 100 passing tests and one platform skip provided the local reference. A terminal runner record previously did not establish model completion, and the semantic progress fixture had no causal link to the SQLite task.
+- Schema v3 identifies the MCP Semantic Pilot and records independent lifecycle, MCP catalog, client receipt and digest, interpretation, candidate, and verifier evidence. The runner keeps incomplete attempts, can recover an interrupted record, and requires the planned primary view and a matching post-response interpretation before eligibility. Recovery calls are visible separately. Provider context and efficiency stay unavailable.
+- The Real Workflow capture now runs the pinned native verifier against the initial SQLite task candidate. It preserves the failed acceptance and passing regression diagnostics with source and artifact digests. The real-workflow arm stays blocked because these diagnostics have no applicable progress transformation.
+- Windows setup now applies and validates an owner- and Local System-only DACL on newly generated pilot storage. The sandbox probes capture and audit reads and write opens, directory listing and file creation. The checks include a control directory with an extra access rule, interrupted and recovered attempts, and fixture versus real workflow rejection.
+- On Windows, clean install, typecheck, lint, formatting, build, Vitest (100 passed, one platform skip), native calibration, installed-package smoke and `git diff --check` passed. The context suite passed with Codex CLI 0.177.3 and four isolated workspaces. No provider model requests, credit use, historical record mutations or hosted CI runs were performed. See the [paired pilot procedure](docs/live-benchmark.md#paired-progress-pilot).
+
 ## Protected command capture and paired pilot
 
 - Audited clean starting commit `5c27ff1`. Its existing suite passed 96 tests with one platform skip. The prior pilot placed the approved original in every agent workspace, allowing shell reads to bypass the MCP view.

@@ -112,6 +112,7 @@ const toolKinds = new Set([
   'dynamic_tool_call',
 ]);
 const summaryResult = z.object({
+  isError: z.boolean().optional(),
   content: z
     .array(z.object({ type: z.literal('text'), text: z.string() }))
     .length(1),
@@ -151,6 +152,7 @@ export async function observeExperiment(
   let errors = 0;
   const reasons = new Set<CodexDiagnosticCode>();
   let modelFinished: boolean | null = null;
+  let turnStarted = false;
   let modelOutputObserved = false;
   let callAttempted = false;
   let callCompleted = false;
@@ -158,6 +160,8 @@ export async function observeExperiment(
   const progressCalls: { digest: string | null }[] = [];
   let progressAttempted = 0;
   let interpretation: Record<string, number> | null = null;
+  let interpretationObserved = false;
+  let interpretationFollowsResponse = false;
   function note(value: unknown) {
     const error = z
       .union([
@@ -193,6 +197,7 @@ export async function observeExperiment(
         })
         .parse(raw);
       capture.add(raw);
+      if (event.type === 'turn.started') turnStarted = true;
       if (event.type === 'turn.completed') modelFinished = true;
       if (event.type === 'turn.failed') modelFinished = false;
       if (event.type === 'error' || event.type === 'turn.failed') {
@@ -213,6 +218,10 @@ export async function observeExperiment(
           event.type === 'item.completed' &&
           observed.type === 'agent_message'
         ) {
+          interpretationObserved = true;
+          interpretationFollowsResponse = progressCalls.some(
+            ({ digest }) => digest !== null,
+          );
           try {
             interpretation = z
               .strictObject({
@@ -232,6 +241,7 @@ export async function observeExperiment(
           observed.server === 'agentcore' &&
           observed.tool === 'agentcore_read_progress'
         ) {
+          interpretationFollowsResponse = false;
           if (event.type === 'item.started') progressAttempted++;
           else {
             const content = summaryResult.safeParse(observed.result);
@@ -239,7 +249,8 @@ export async function observeExperiment(
               digest:
                 observed.status === 'completed' &&
                 observed.error == null &&
-                content.success
+                content.success &&
+                content.data.isError !== true
                   ? sha256(content.data.content[0]!.text)
                   : null,
             });
@@ -308,7 +319,14 @@ export async function observeExperiment(
   };
   const progress =
     observeProgress && !invalid
-      ? { progressAttempted, progressCalls, interpretation }
+      ? {
+          progressAttempted,
+          progressCalls,
+          interpretation,
+          interpretationObserved,
+          interpretationFollowsResponse,
+          turnStarted,
+        }
       : null;
   try {
     if (!invalid)

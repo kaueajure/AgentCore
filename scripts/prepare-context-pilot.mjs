@@ -7,15 +7,23 @@ import { fileURLToPath, URL } from 'node:url';
 import { createProgressReader } from '../dist/context/mcp-progress.js';
 import {
   captureLimit,
+  captureSchema,
   containsPath,
   sha256 as hash,
 } from '../dist/context/capture.js';
 import { isModelIdentifier } from '../dist/adapters/codex-diagnostics.js';
 import { readLocalFile } from '../dist/installation/files.js';
+import {
+  protectNewPilotDirectory,
+  verifyPilotAccess,
+} from '../dist/context/windows-acl.js';
 
+const cli = process.argv.slice(2);
+const modeFlag = cli[0]?.startsWith('--') ? cli.shift() : '--semantic';
 const [task, requested, input, digest, model, repetitions, seed, ...extra] =
-  process.argv.slice(2);
+  cli;
 if (
+  !['--semantic', '--real-workflow'].includes(modeFlag) ||
   !task ||
   !requested ||
   !input ||
@@ -26,7 +34,7 @@ if (
   extra.length
 ) {
   throw new Error(
-    'Expected TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
+    'Expected --semantic or --real-workflow followed by TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
   );
 }
 const snapshot = readLocalFile(resolve(input), captureLimit);
@@ -49,6 +57,16 @@ const calibrate = (args) =>
 const calibration = calibrate([]);
 if (!calibration.results.some(({ id }) => id === task))
   throw new Error('Select a task from the pinned native suite.');
+if (modeFlag === '--real-workflow') {
+  const capture = captureSchema.parse(
+    JSON.parse(snapshot.bytes.toString('utf8')),
+  );
+  const diagnostic =
+    capture.source === 'native-verifier-v1'
+      ? 'The native verifier reports acceptance and regression diagnostics that progress-v1 must preserve.'
+      : 'This capture does not have an approved task-linked workflow strategy.';
+  throw new Error('Real Workflow Pilot unavailable. ' + diagnostic);
+}
 const captureDigest = digest;
 const approved = realpathSync.native(resolve(input));
 const check = createProgressReader(
@@ -71,6 +89,7 @@ if (containsPath(repository, directory))
   throw new Error('Create the pilot directory outside the AgentCore checkout.');
 mkdirSync(directory, { mode: 0o700 });
 const root = realpathSync.native(directory);
+protectNewPilotDirectory(root);
 const vaultRoot = join(root, 'vault');
 mkdirSync(vaultRoot, { mode: 0o700 });
 const attempts = [];
@@ -135,7 +154,10 @@ writeFileSync(
   join(root, 'plan.json'),
   JSON.stringify(
     {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      modality: 'mcp-semantic',
+      captureProvenance: 'operator-approved-semantic-fixture',
+      efficiencyScope: 'unavailable',
       state: 'awaiting-real-model-delivery',
       task,
       model,
@@ -152,6 +174,18 @@ writeFileSync(
     2,
   ) + '\n',
   { flag: 'wx', mode: 0o600 },
+);
+verifyPilotAccess(
+  [
+    root,
+    vaultRoot,
+    ...attempts.flatMap(({ vault, capture }) => [
+      vault,
+      capture,
+      join(vault, 'project.sha256'),
+    ]),
+  ],
+  true,
 );
 process.stdout.write(
   'Prepared disposable workspaces and a counterbalanced plan. No models were called.\n',
