@@ -113,6 +113,36 @@ it('uses unambiguous totals, preserving recurring runs, ties and absent stages',
   ).toBe(original);
 });
 
+it('retains the observed view with each digest without retaining arguments', async () => {
+  const completed = (id: string, args: unknown) => ({
+    type: 'item.completed',
+    item: {
+      ...tool,
+      id,
+      arguments: args,
+      status: 'completed',
+      result: { content: [{ type: 'text', text: response }] },
+    },
+  });
+  const result = await observeExperiment(
+    events(
+      ...start,
+      completed('item_1', { projectRoot: workspace }),
+      completed('item_2', { projectRoot: workspace, view: 'original' }),
+      completed('item_3', undefined),
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  const digest = sha256(response);
+  expect(result.progress?.progressCalls).toEqual([
+    { digest, view: 'default' },
+    { digest, view: 'original' },
+    { digest, view: null },
+  ]);
+});
+
 it('keeps scoped public chronology and excludes private messages, paths and outputs', async () => {
   const privateText = 'secret@example.test sk-synthetic-credential';
   const result = await observeExperiment(

@@ -201,6 +201,8 @@ check(
   plan.schemaVersion === 3 &&
     plan.modality === 'mcp-semantic' &&
     (plan.semanticContract === undefined || semanticV2) &&
+    (plan.promptVariant === undefined ||
+      (semanticV2 && plan.promptVariant === 'default-first-v1')) &&
     plan.captureProvenance === 'operator-approved-semantic-fixture' &&
     plan.efficiencyScope === 'unavailable' &&
     plan.state === 'awaiting-real-model-delivery' &&

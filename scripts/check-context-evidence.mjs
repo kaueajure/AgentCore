@@ -207,3 +207,52 @@ assert.equal(
   assessAttempt(failedTask).indicators.experimentalEligibility,
   true,
 );
+
+const sameContent = clone(v2);
+sameContent.mode = 'identity';
+sameContent.audit = sameContent.audit.map((row) => ({
+  ...row,
+  mode: 'identity',
+}));
+sameContent.audit[1].decision = 'pass-through';
+sameContent.audit[1].sequence = 1;
+sameContent.audit[1].originalContentDigest = 'response';
+sameContent.audit.push({
+  ...sameContent.audit[1],
+  sequence: 2,
+  view: 'original',
+});
+sameContent.observed.progress.progressAttempted = 2;
+sameContent.observed.progress.progressCalls = [
+  { digest: 'response', view: 'default' },
+  { digest: 'response', view: 'original' },
+];
+assert.equal(assessAttempt(sameContent).indicators.deliverySuccess, true);
+const wrongViews = clone(sameContent);
+wrongViews.observed.progress.progressCalls.reverse();
+assert.equal(
+  assessAttempt(wrongViews).indicators.deliverySuccess,
+  'conflicting',
+);
+const duplicateSequence = clone(sameContent);
+duplicateSequence.audit[2].sequence = 1;
+assert.equal(
+  assessAttempt(duplicateSequence).indicators.deliverySuccess,
+  'conflicting',
+);
+const unobservedView = clone(sameContent);
+unobservedView.observed.progress.progressCalls[1].view = null;
+assert.equal(
+  assessAttempt(unobservedView).indicators.deliverySuccess,
+  'unknown',
+);
+assert.equal(
+  assessAttempt(unobservedView).indicators.recoverySuccess,
+  'unknown',
+);
+assert.equal(assessAttempt(unobservedView).trialEvidenceEligible, false);
+assert.equal(
+  assessAttempt({ ...v2, attemptedOriginal: null }).indicators
+    .compactOnlySuccess,
+  'unknown',
+);

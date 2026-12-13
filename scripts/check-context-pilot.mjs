@@ -146,7 +146,11 @@ try {
   );
   assert.equal(existsSync(rejected), false);
   assert.equal(runCapture(join(project, 'capture.json'), '').status, 1);
-  const prepare = (digest, modality = '--semantic-v2', sourceFile = file) =>
+  const prepare = (
+    digest,
+    modality = '--semantic-v2-default',
+    sourceFile = file,
+  ) =>
     run('./prepare-context-pilot.mjs', [
       modality,
       'sqlite-rollback',
@@ -174,6 +178,13 @@ try {
   };
   assert.equal(prepared.modality, 'mcp-semantic');
   assert.equal(prepared.semanticContract, 'progress-v2');
+  assert.equal(prepared.promptVariant, 'default-first-v1');
+  const prompt = readFileSync(join(plan, 'prompt.txt'), 'utf8');
+  assert.match(
+    prompt,
+    /Request view=original only if the default response is missing information/,
+  );
+  assert.equal(sha256(prompt), prepared.promptDigest);
   assert.equal(prepared.efficiencyScope, 'unavailable');
   assert.equal(prepared.attempts.length, 4);
   assert.notEqual(prepared.attempts[0].mode, prepared.attempts[2].mode);

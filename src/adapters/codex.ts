@@ -95,6 +95,7 @@ export function readCodexExec(input: string): CodexCapture {
 }
 
 const item = z.object({
+  arguments: z.unknown().optional(),
   type: z.string(),
   id: z.string().max(128).optional(),
   server: z.string().optional(),
@@ -165,7 +166,10 @@ export async function observeExperiment(
   let callAttempted = false;
   let callCompleted = false;
   let responseReceived = false;
-  const progressCalls: { digest: string | null }[] = [];
+  const progressCalls: {
+    digest: string | null;
+    view?: 'default' | 'original' | null;
+  }[] = [];
   let progressAttempted = 0;
   let latestProgressReply = false;
   let interpretation:
@@ -255,6 +259,13 @@ export async function observeExperiment(
             if (event.type === 'item.started') progressAttempted++;
             else {
               const content = summaryResult.safeParse(observed.result);
+              const view = forensic
+                ? z
+                    .object({
+                      view: z.enum(['default', 'original']).default('default'),
+                    })
+                    .safeParse(observed.arguments)
+                : undefined;
               progressCalls.push({
                 digest:
                   observed.status === 'completed' &&
@@ -263,6 +274,9 @@ export async function observeExperiment(
                   content.data.isError !== true
                     ? sha256(content.data.content[0]!.text)
                     : null,
+                ...(view === undefined
+                  ? {}
+                  : { view: view.data?.view ?? null }),
               });
               latestProgressReply = progressCalls.at(-1)?.digest != null;
             }

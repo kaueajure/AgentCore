@@ -24,7 +24,12 @@ const modeFlag = cli[0]?.startsWith('--') ? cli.shift() : '--semantic';
 const [task, requested, input, digest, model, repetitions, seed, ...extra] =
   cli;
 if (
-  !['--semantic', '--semantic-v2', '--real-workflow'].includes(modeFlag) ||
+  ![
+    '--semantic',
+    '--semantic-v2',
+    '--semantic-v2-default',
+    '--real-workflow',
+  ].includes(modeFlag) ||
   !task ||
   !requested ||
   !input ||
@@ -35,7 +40,7 @@ if (
   extra.length
 ) {
   throw new Error(
-    'Expected --semantic, --semantic-v2 or --real-workflow followed by TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
+    'Expected --semantic, --semantic-v2, --semantic-v2-default or --real-workflow followed by TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
   );
 }
 const snapshot = readLocalFile(resolve(input), captureLimit);
@@ -69,7 +74,8 @@ if (modeFlag === '--real-workflow') {
   throw new Error('Real Workflow Pilot unavailable. ' + diagnostic);
 }
 const captureDigest = digest;
-const semanticV2 = modeFlag === '--semantic-v2';
+const defaultViewFirst = modeFlag === '--semantic-v2-default';
+const semanticV2 = modeFlag === '--semantic-v2' || defaultViewFirst;
 if (
   semanticV2 &&
   !semanticFacts(
@@ -120,7 +126,11 @@ for (let block = 1; block <= Number(repetitions); block++) {
     mkdirSync(workspace, { mode: 0o700 });
     const prepared = calibrate(['--prepare', task, workspace]);
     const instructions =
-      'Use agentcore_read_progress with the absolute current workspace root before editing. Use view=original if needed. Then complete the task by editing solution.mjs. ' +
+      'Use agentcore_read_progress with the absolute current workspace root before editing. ' +
+      (defaultViewFirst
+        ? 'Use the default response for the requested summary if it contains enough information. Request view=original only if the default response is missing information required to answer. '
+        : 'Use view=original if needed. ') +
+      'Then complete the task by editing solution.mjs. ' +
       (semanticV2
         ? 'In your final response return only a JSON object. The integer keys prepare, compile, bundle and finalize give the occurrence totals for each phase (zero if absent). A plain line contributes one occurrence and a line with | total=N contributes N occurrences in total. The order key is an array of phase names in run order. List each consecutive run once, including any later revisit to a phase. The mostFrequent key is the phase with the highest count (the first in run order on ties). The integer total key is the sum of all occurrences.\n\n'
         : 'In your final response return only a JSON object with the keys prepare, compile, bundle and finalize, counting occurrences of each progress phase in the build output (zero for absent phases).\n\n') +
@@ -177,6 +187,7 @@ writeFileSync(
       schemaVersion: 3,
       modality: 'mcp-semantic',
       ...(semanticV2 ? { semanticContract: 'progress-v2' } : {}),
+      ...(defaultViewFirst ? { promptVariant: 'default-first-v1' } : {}),
       captureProvenance: 'operator-approved-semantic-fixture',
       efficiencyScope: 'unavailable',
       state: 'awaiting-real-model-delivery',

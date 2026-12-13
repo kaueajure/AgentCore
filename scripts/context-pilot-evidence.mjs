@@ -40,6 +40,7 @@ export function assessAttempt({
   const clientCalls = progress?.progressCalls;
   const defaultView = calls?.[0];
   const auditScopeConflicts = records?.length !== progressAudit?.length;
+  const hasClientViews = clientCalls?.some((call) => 'view' in call);
   const digestsMatch = auditScopeConflicts
     ? 'conflicting'
     : clientCalls?.length > 0 && calls?.length > 0
@@ -50,7 +51,9 @@ export function assessAttempt({
             typeof digest === 'string' &&
             digest === calls[index].outputContentDigest,
         )
-        ? true
+        ? hasClientViews
+          ? matchViews(clientCalls, calls)
+          : true
         : 'conflicting'
       : unknown;
   const primaryViewMatches = defaultView
@@ -90,12 +93,12 @@ export function assessAttempt({
     mcpCalled: callsObserved
       ? true
       : completeClientTrace
-        ? calls?.length || clientCalls.length
+        ? calls?.length || clientCalls?.length
           ? 'conflicting'
           : false
         : unknown,
     mcpResponseReceived: outcome(
-      clientCalls?.some(({ digest }) => digest !== null)
+      clientCalls?.some(({ digest }) => typeof digest === 'string')
         ? true
         : clientCalls?.length || (callsObserved && completeClientTrace)
           ? false
@@ -132,6 +135,7 @@ export function assessAttempt({
     ? false
     : originalRequests === 0 &&
         completeProjection &&
+        attemptedOriginal === false &&
         progress?.progressAttempted === clientCalls?.length &&
         digestsMatch === true
       ? true
@@ -218,15 +222,17 @@ export function assessAttempt({
             semanticSuccess: evidence.behavioralInterpretationVerified,
             compactOnlySuccess: evidence.compactOnlyInterpretation,
             recoverySuccess: requestedOriginal
-              ? digestsMatch === true && originalResponses?.length
-                ? originalResponses.every(
-                    (record) =>
-                      record.outputContentDigest ===
-                      record.originalContentDigest,
-                  )
-                : completeClientTrace
-                  ? false
-                  : unknown
+              ? digestsMatch !== true
+                ? digestsMatch
+                : originalResponses?.length
+                  ? originalResponses.every(
+                      (record) =>
+                        record.outputContentDigest ===
+                        record.originalContentDigest,
+                    )
+                  : completeClientTrace
+                    ? false
+                    : unknown
               : noOriginal === true
                 ? 'not-requested'
                 : unknown,
@@ -238,6 +244,23 @@ export function assessAttempt({
     experimentalEligibility: { eligible: reasons.length === 0, reasons },
     providerContextDelivery: 'unavailable',
   };
+}
+
+function matchViews(client, server) {
+  if (
+    server.some(
+      ({ sequence, view }, index) =>
+        !Number.isSafeInteger(sequence) ||
+        sequence <= (index === 0 ? 0 : server[index - 1].sequence) ||
+        !['default', 'original'].includes(view) ||
+        (['default', 'original'].includes(client[index].view) &&
+          client[index].view !== view),
+    )
+  )
+    return 'conflicting';
+  return client.every(({ view }) => ['default', 'original'].includes(view))
+    ? true
+    : unknown;
 }
 
 function stages(...values) {
