@@ -114,6 +114,8 @@ Preflight uses the same permission profile in every workspace and verifies acces
 
 ### Authorized execution and evidence
 
+Approval of a fixture authorizes only the preparation scope agreed with the operator. Preflight and catalog checks do not authorize model calls. For an included-only semantic pilot, confirm sufficient included usage, a zero purchased credit balance and disabled automatic reload. Recheck the allowance before each attempt and stop if the account state is uncertain. The launch flag does not cap provider charges. [Credit behavior](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans)
+
 After explicit usage authorization, run one fresh attempt at a time in the array order in `plan.json`. Replace `ATTEMPT` with the workspace basename, such as `1-identity` or `1-progress`. The command uses invocation-scoped MCP configuration, the fixed 180-second timeout and ChatGPT authentication. Review `solution.mjs` as executable code before running the independent verifier.
 
 If the runner, evidence code or launch protocol has changed since preflight, prepare and preflight a fresh plan. Keep the original plan and its evidence for historical inspection.
@@ -144,3 +146,5 @@ The runner separately records technical completion, model start and completion, 
 `trialEvidenceEligible` requires sufficient trial evidence, the planned primary view, interpretation after receipt, a clean CLI exit and a completed independent verification. `taskSucceeded` reports the verdict. An unchanged `solution.mjs` is eligible for verification. The record distinguishes candidate existence and change, preserves initial and final digests and reports acceptance and regressions separately. A failed verifier outcome can still be an eligible trial. Use `show` after verification to read both dimensions.
 
 Token counters come from Codex terminal JSONL. Report input, output and cache read separately, keeping missing counters unavailable. Report wall time, tool failures, recoveries and verifier outcomes per attempt. MCP byte counts measure returned content. Billed and estimated costs remain unavailable. Future efficiency comparisons require equivalent task-linked pairs and verified outcomes, with all scheduled failures retained.
+
+The V5 live run matched all six client-side tool response digests and passed both native checks in each of four attempts. Both Progress attempts requested the exact original before reporting the correct counts. Record these as verified deliveries and recoveries, with compact-only interpretation undetermined. [V5 live results](../PROGRESS.md#v5-live-mcp-semantic-pilot)

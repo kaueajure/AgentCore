@@ -1,5 +1,30 @@
 # Progress
 
+## V5 live MCP Semantic Pilot
+
+- On 2026-12-13, the operator separately authorized four live attempts on the checked plan `7590f760bdd7ff16ac351adc47a33f6becefa22180881fc2a96314a4591ed373` using included usage and confirmed automatic reload was disabled. The read-only account checks before each launch and after the final attempt reported zero purchased credits. The primary and secondary usage windows read 48%/43% before the first launch and 68%/46% at the final check. These are account snapshots, with no attribution to a specific attempt.
+- Ran `run-context-pilot.mjs run … --authorize-live` once per attempt in the recorded order with Codex CLI 0.177.3 and requested model `gpt-6.2-sol`. The terminal JSONL did not independently identify a served model. Each `solution.mjs` was reviewed, its digest was matched to the terminal record, and `run-context-pilot.mjs verify … --reviewed-candidate` ran the pinned native acceptance and regression checks. All four attempts completed and qualified as evidence. All four produced the same candidate digest `e93f44b10900f0caeec1fbe29e87f14ac1a365a6cb0bd5daf69a5d7b90f7efd9` and passed both independent checks. No attempt was retried or discarded.
+
+| Attempt | Result ID | Wall time (s) | Input tokens | Cache-read tokens | Output tokens | MCP calls | Original recoveries | Recorded errors | Verifier |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1-identity | `5c692429-15ac-4eac-bce7-41f14ae7945d` | 51.415 | 126916 | 120064 | 1198 | 1 | 0 | 2 | 2/2 |
+| 1-progress | `ec2d16d6-b4a0-473e-8483-aa710a0a2110` | 49.762 | 111088 | 98944 | 1040 | 2 | 1 | 2 | 2/2 |
+| 2-progress | `d8e61956-a0d8-4ce7-a906-c259cfcfd7ed` | 58.074 | 127488 | 113920 | 1228 | 2 | 1 | 2 | 2/2 |
+| 2-identity | `c703cf11-ca41-4d14-8389-be44053fb808` | 60.917 | 126844 | 114944 | 1183 | 1 | 0 | 2 | 2/2 |
+
+- Terminal Codex JSONL supplied usage and tool observations. The runner measured wall time. Per-connection MCP audits supplied byte counts and content digests. All six live tool responses matched their client-observed digests. The runner's error count was two per attempt and all Codex processes exited with code zero.
+- All four final responses gave the correct phase counts of 2 prepare, 5 compile, 3 bundle and 1 finalize. Both Progress attempts received the 238-byte compact reply, then requested and received the same exact 319-byte original as Identity, for 557 MCP content bytes per Progress attempt. The recovered digest matched preflight and the client. The compact-only criterion was unmet in both repetitions, leaving interpretation without recovery undetermined.
+- The result supports live MCP delivery, exact recovery and correct behavior with recovery on this fixture. The provider request body, billed cost and efficiency evidence remain unavailable. The Real Workflow Pilot remains separate and blocked. [Protocol](docs/live-benchmark.md#paired-progress-pilot)
+
+## V5 Semantic Pilot preflight
+
+- Confirmed [GitHub Actions run 49134321451](https://github.com/kaueajure/AgentCore/actions/runs/49134321451) passed all six combinations for `220410116ce8cc8dd092391ffaca0334104c130c`. The local audit started on clean `main`. The existing preparation, audit, recovery and verification contracts covered this stage without an implementation change.
+- The operator approved the exact synthetic fixture with SHA-256 `ef98d687669ad91703d0334528de7800329c5261431048fa1a294c7e82de1aac` for local preparation and preflight. The new plan used `prepare-context-pilot.mjs --semantic sqlite-rollback … gpt-6.2-sol 2 seed-1` and pinned a 180-second timeout. Its digest is `7590f760bdd7ff16ac351adc47a33f6becefa22180881fc2a96314a4591ed373`. Its order is `1-identity`, `1-progress`, `2-progress`, `2-identity`.
+- `npm run build`, `npm run test:native` and `run-context-pilot.mjs preflight` passed on Windows, Node 24.22.1 and Codex CLI 0.177.3. All four workspaces and vaults passed identity binding, initial task and digest checks, MCP catalog and audit checks, exact recovery, workspace writes and protected read, write, listing and creation denial. Both Identity attempts returned 319 bytes locally and both Progress attempts returned 238 bytes. Recovery returned 319 bytes in all four preflight checks. These counts describe stdio payloads.
+- The disposable `npm run test:context -- <absolute-codex-path>` suite separately passed with Codex CLI 0.177.3 and its own four scratch workspaces.
+- A clean install, typecheck, lint, format check, build, package smoke and `git diff --check` passed. Vitest passed 100 tests with one platform skip.
+- The read-only Codex catalog listed `gpt-6.2-sol` under the existing ChatGPT sign-in. The account read reported available included usage and no purchased credit balance at the time of the check. Automatic reload was not exposed. At the end of preflight the plan was unstarted and had no live results.
+
 ## V4 ownership and recovery audit
 
 - [GitHub Actions run 49065913834](https://github.com/kaueajure/AgentCore/actions/runs/49065913834) tested `93f5f2a`. Linux and macOS passed both Node slots. Both Windows Server 2025 jobs failed at the final preparation batch's owner check. The previous diagnostics omitted the failing object index. The V3 code explicitly assigned the root owner but relied on default ownership for children. Windows DACL inheritance and token default ownership are separate. The corrected flow verifies the exact inherited DACL before assigning ownership on newly created artifacts and rechecks the owner and DACL afterward. Its logs report object indexes and token-default classification without personal identifiers. The old run cannot establish the exact failing child or its owner class. [Windows ownership rules](https://learn.microsoft.com/en-us/windows/win32/secauthz/owner-of-a-new-object)
