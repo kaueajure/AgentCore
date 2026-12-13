@@ -2,6 +2,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -14,6 +15,7 @@ import { expect, it } from 'vitest';
 import { serveMcp } from '../../src/cli/mcp.js';
 import { createProgressReader } from '../../src/context/mcp-progress.js';
 import type { ContextMode } from '../../src/context/mcp-progress.js';
+import { sha256 } from '../../src/context/capture.js';
 
 type Capture = {
   schemaVersion: number;
@@ -133,6 +135,11 @@ it.each<[string, Partial<Capture>]>([
   ],
   ['protected content', { stdout: progress + 'protected content\n' }],
   ['stderr', { stderr: 'warning\n' }],
+  [
+    'stack trace and file paths',
+    { stdout: progress + 'Error: test failed\n    at fn (src/build.js:4:7)\n' },
+  ],
+  ['insufficient reduction', { stdout: '[progress] compile\n' }],
   ['other source', { source: 'other-tool-v1' }],
 ])('passes through %s without removing information', (_, values) =>
   fixture(async (root, file) => {
@@ -168,6 +175,79 @@ it('isolates projects, rejects redirected and missing captures, and leaves uncon
     writeFileSync(file, '{truncated');
     const [malformed] = await exchange(root, file, 'progress', [call(2, root)]);
     expect(malformed.isError).toBe(true);
+  }));
+
+it('requires approval and project binding, audits recovery, and rejects tampering on reconnect', () =>
+  fixture(async (parent) => {
+    const root = join(parent, 'workspace');
+    const foreign = join(parent, 'foreign');
+    const vault = join(parent, 'vault');
+    mkdirSync(root);
+    mkdirSync(foreign);
+    mkdirSync(vault, { mode: 0o700 });
+    writeFileSync(join(vault, 'project.sha256'), sha256(root));
+    const file = join(vault, 'approved.json');
+    const bytes = JSON.stringify(original);
+    const digest = sha256(bytes);
+    writeFileSync(file, bytes);
+    const reader = () =>
+      createProgressReader(root, 'approved.json', 'progress', digest, vault);
+    const first = reader();
+    const args = { projectRoot: root };
+    expect(
+      createProgressReader(
+        root,
+        'approved.json',
+        'progress',
+        undefined,
+        vault,
+      )(args),
+    ).toMatchObject({ isError: true });
+    expect(
+      createProgressReader(
+        foreign,
+        'approved.json',
+        'progress',
+        digest,
+        vault,
+      )({ projectRoot: foreign }),
+    ).toMatchObject({ isError: true });
+    expect(
+      createProgressReader(
+        root,
+        '../approved.json',
+        'progress',
+        digest,
+        vault,
+      )(args),
+    ).toMatchObject({ isError: true });
+    expect(first({ ...args, file })).toMatchObject({ isError: true });
+    expect(first({ projectRoot: foreign })).toMatchObject({ isError: true });
+    expect(first(args)).toMatchObject({
+      _meta: { 'agentcore/context': { decision: 'filtered' } },
+    });
+    writeFileSync(file, JSON.stringify({ ...original, stdout: 'unapproved' }));
+    expect(reader()(args)).toMatchObject({ isError: true });
+    expect(first({ ...args, view: 'original' }).content[0]?.text).toBe(bytes);
+    const logs = readdirSync(vault).filter((name) => name.endsWith('.jsonl'));
+    expect(logs).toHaveLength(1);
+    const evidence = readFileSync(join(vault, logs[0]!), 'utf8');
+    expect(evidence).not.toContain('[progress]');
+    expect(
+      evidence
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line)),
+    ).toMatchObject([
+      { projectDigest: sha256(root), view: 'default', originalDigest: digest },
+      {
+        projectDigest: sha256(root),
+        view: 'original',
+        outputContentDigest: digest,
+      },
+    ]);
+    for (let index = 4; index < 32; index++) first(args);
+    expect(first(args)).toMatchObject({ isError: true });
   }));
 
 it('reports a malformed message and continues with the pinned capture', () =>

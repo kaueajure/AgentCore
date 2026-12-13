@@ -1,32 +1,38 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { createProgressReader } from '../dist/context/mcp-progress.js';
+import {
+  captureLimit,
+  containsPath,
+  sha256 as hash,
+} from '../dist/context/capture.js';
 import { isModelIdentifier } from '../dist/adapters/codex-diagnostics.js';
 import { readLocalFile } from '../dist/installation/files.js';
 
-const [task, requested, input, model, repetitions, seed, ...extra] =
+const [task, requested, input, digest, model, repetitions, seed, ...extra] =
   process.argv.slice(2);
 if (
   !task ||
   !requested ||
   !input ||
+  !/^[a-f0-9]{64}$/.test(digest ?? '') ||
   !isModelIdentifier(model ?? '') ||
   !/^[246]$/.test(repetitions ?? '') ||
   !/^[A-Za-z0-9-]{1,64}$/.test(seed ?? '') ||
   extra.length
 ) {
   throw new Error(
-    'Expected TASK NEW_DIRECTORY APPROVED_CAPTURE MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 repetitions.',
+    'Expected TASK NEW_DIRECTORY REVIEWED_CAPTURE SHA256 MODEL EVEN_REPETITIONS SEED. Use 2, 4 or 6 pairs.',
   );
 }
-const snapshot = readLocalFile(resolve(input), 256 * 1024);
+const snapshot = readLocalFile(resolve(input), captureLimit);
 if (!snapshot) throw new Error('The approved capture does not exist.');
-const hash = (value) => createHash('sha256').update(value).digest('hex');
+if (hash(snapshot.bytes) !== digest)
+  throw new Error('The capture changed after approval.');
 const verifier = fileURLToPath(
   new URL('./check-native-pilot.mjs', import.meta.url),
 );
@@ -43,7 +49,7 @@ const calibrate = (args) =>
 const calibration = calibrate([]);
 if (!calibration.results.some(({ id }) => id === task))
   throw new Error('Select a task from the pinned native suite.');
-const captureDigest = hash(snapshot.bytes);
+const captureDigest = digest;
 const approved = realpathSync.native(resolve(input));
 const check = createProgressReader(
   dirname(approved),
@@ -53,9 +59,20 @@ const check = createProgressReader(
 )({ projectRoot: dirname(approved) });
 if (check._meta?.['agentcore/context'].decision !== 'filtered')
   throw new Error('The capture does not qualify for progress filtering.');
-const directory = resolve(requested);
+const destination = resolve(requested);
+const directory = join(
+  realpathSync.native(dirname(destination)),
+  basename(destination),
+);
+const repository = realpathSync.native(
+  fileURLToPath(new URL('..', import.meta.url)),
+);
+if (containsPath(repository, directory))
+  throw new Error('Create the pilot directory outside the AgentCore checkout.');
 mkdirSync(directory, { mode: 0o700 });
 const root = realpathSync.native(directory);
+const vaultRoot = join(root, 'vault');
+mkdirSync(vaultRoot, { mode: 0o700 });
 const attempts = [];
 const firstIdentity = Number.parseInt(hash(seed).slice(0, 2), 16) % 2 === 0;
 let prompt;
@@ -69,16 +86,30 @@ for (let block = 1; block <= Number(repetitions); block++) {
     const workspace = join(root, `${block}-${mode}`);
     mkdirSync(workspace, { mode: 0o700 });
     const prepared = calibrate(['--prepare', task, workspace]);
-    inputDigest = prepared.inputDigest;
-    prompt =
-      'Use agentcore_read_progress with the absolute current workspace root before editing. Use view=original if needed. Then complete the task by editing solution.mjs.\n\n' +
+    const instructions =
+      'Use agentcore_read_progress with the absolute current workspace root before editing. Use view=original if needed. Then complete the task by editing solution.mjs. In your final response return only a JSON object with the keys prepare, compile, bundle and finalize, counting occurrences of each progress phase in the build output (zero for absent phases).\n\n' +
       prepared.prompt;
-    const capture = join(workspace, 'build-capture.json');
+    if (
+      inputDigest !== undefined &&
+      (inputDigest !== prepared.inputDigest || prompt !== instructions)
+    )
+      throw new Error('Task state or instructions differ across workspaces.');
+    inputDigest = prepared.inputDigest;
+    prompt = instructions;
+    const vault = join(vaultRoot, `${block}-${mode}`);
+    mkdirSync(vault, { mode: 0o700 });
+    writeFileSync(join(vault, 'project.sha256'), hash(workspace), {
+      flag: 'wx',
+      mode: 0o600,
+    });
+    const capture = join(vault, 'build-capture.json');
     writeFileSync(capture, snapshot.bytes, { flag: 'wx', mode: 0o600 });
     attempts.push({
       block,
       mode,
       workspace,
+      vault,
+      capture,
       server: {
         command: process.execPath,
         args: [
@@ -88,6 +119,8 @@ for (let block = 1; block <= Number(repetitions); block++) {
           workspace,
           '--context-result',
           'build-capture.json',
+          '--context-vault',
+          vault,
           '--context-sha256',
           captureDigest,
           '--context-mode',
@@ -102,14 +135,17 @@ writeFileSync(
   join(root, 'plan.json'),
   JSON.stringify(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       state: 'awaiting-real-model-delivery',
       task,
       model,
       seed,
       inputDigest,
       captureDigest,
+      approvedSource: approved,
       promptDigest: hash(Buffer.from(prompt)),
+      timeoutMs: 180000,
+      verifier,
       attempts,
     },
     null,

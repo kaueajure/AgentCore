@@ -190,7 +190,11 @@ export async function runCli(
     )
     .option(
       '--context-result <file>',
-      'Approve one captured tool result inside the configured project',
+      'Select a captured tool result in the configured project or vault',
+    )
+    .option(
+      '--context-vault <directory>',
+      'Read the approved capture from a project-bound external vault',
     )
     .option(
       '--context-sha256 <hex>',
@@ -220,6 +224,7 @@ export async function runCli(
           contextResult?: string;
           contextMode: 'identity' | 'progress';
           contextSha256?: string;
+          contextVault?: string;
         },
       ) => {
         try {

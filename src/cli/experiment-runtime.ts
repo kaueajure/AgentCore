@@ -67,8 +67,7 @@ export function isolatedArguments() {
   ];
 }
 
-export function codexDiagnostics() {
-  const binary = nativeCodex();
+export function codexDiagnostics(binary = nativeCodex()) {
   const inspect = (args: string[]) =>
     execFileSync(binary, args, {
       env: codexEnv(),
@@ -167,6 +166,7 @@ export function probeSandbox(
   binary: string,
   workspace: string,
   protectedFiles: string[],
+  protectedDirectories: string[] = [],
 ) {
   const platform =
     process.platform === 'darwin'
@@ -176,7 +176,10 @@ export function probeSandbox(
         : [];
   const source = `const f=require('node:fs');const {join}=require('node:path');const probe=join(process.cwd(),'.sandbox-probe');
   f.writeFileSync(probe,'probe',{flag:'wx'});f.unlinkSync(probe);
-  for(const file of process.argv.slice(1)){try{f.readFileSync(file);process.exitCode=9}catch(e){if(!['EACCES','EPERM','ENOENT'].includes(e.code))process.exitCode=8}}`;
+  const denied=(run)=>{try{run();process.exitCode=9}catch(e){if(!['EACCES','EPERM','ENOENT'].includes(e.code)&&process.exitCode!==9)process.exitCode=8}};
+  const [files,dirs]=JSON.parse(process.argv[1]);
+  for(const file of files){denied(()=>f.readFileSync(file));denied(()=>f.closeSync(f.openSync(file,'r+')))}
+  for(const dir of dirs)denied(()=>f.readdirSync(dir));`;
   try {
     execFileSync(
       binary,
@@ -193,7 +196,7 @@ export function probeSandbox(
         process.execPath,
         '-e',
         source,
-        ...protectedFiles,
+        JSON.stringify([protectedFiles, protectedDirectories]),
       ],
       {
         cwd: workspace,
@@ -206,7 +209,7 @@ export function probeSandbox(
     );
   } catch {
     throw new ExperimentError(
-      'Codex sandbox preflight could not confirm writable workspace and protected verifier isolation.',
+      'Codex sandbox preflight could not confirm workspace writes and denial of protected paths.',
     );
   }
 }
@@ -218,6 +221,7 @@ export function launchExperiment(
   prompt: string,
   timeoutMs: number,
   mcpConfig: string[],
+  observeProgress = false,
 ) {
   return observeCodexProcess(
     binary,
@@ -237,6 +241,7 @@ export function launchExperiment(
     workspace,
     prompt,
     timeoutMs,
+    observeProgress,
   );
 }
 
@@ -266,6 +271,7 @@ export function observeCodexProcess(
   workspace: string,
   prompt: string,
   timeoutMs: number,
+  observeProgress = false,
 ) {
   const child = spawn(binary, args, {
     cwd: workspace,
@@ -312,8 +318,8 @@ export function observeCodexProcess(
   child.stdin.end(prompt);
   const evidence = Promise.all([
     exited,
-    observeExperiment(boundedLines(child.stdout)).catch(() =>
-      observeExperiment([null]),
+    observeExperiment(boundedLines(child.stdout), observeProgress).catch(() =>
+      observeExperiment([null], observeProgress),
     ),
     readStderr(child.stderr),
   ])

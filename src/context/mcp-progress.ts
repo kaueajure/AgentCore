@@ -1,22 +1,20 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { readLocalFile } from '../installation/files.js';
-import { filterProgress, progressStrategy } from './progress.js';
+import {
+  captureLimit,
+  captureSchema,
+  containsPath,
+  sha256,
+} from './capture.js';
+import type { ContextCapture } from './capture.js';
+import { approvedProgress } from './strategy.js';
+import { openContextVault } from './vault.js';
 
-const captureLimit = 256 * 1024;
 const requestLimit = 32;
-const source = 'build-progress-v1';
 const toolName = 'agentcore_read_progress';
-const capture = z.strictObject({
-  schemaVersion: z.literal(1),
-  source: z.string().regex(/^[a-z0-9-]{1,64}$/),
-  complete: z.boolean(),
-  exitCode: z.int().nullable(),
-  stdout: z.string(),
-  stderr: z.string(),
-});
 const request = z.strictObject({
   projectRoot: z.string().max(32767).refine(isAbsolute),
   view: z.enum(['default', 'original']).optional(),
@@ -53,29 +51,35 @@ export function createProgressReader(
   file: string,
   mode: ContextMode,
   expectedDigest?: string,
+  vaultDirectory?: string,
 ) {
   const connectionId = randomUUID();
   let count = 0;
-  let original: z.infer<typeof capture> | undefined;
+  let original: ContextCapture | undefined;
   let originalDigest: string | undefined;
+  let vault: ReturnType<typeof openContextVault> | undefined;
   try {
-    const requested = resolve(root, file);
+    if (vaultDirectory !== undefined)
+      vault = openContextVault(
+        root,
+        vaultDirectory,
+        file,
+        expectedDigest,
+        connectionId,
+      );
+    const requested = vault?.file ?? resolve(root, file);
     const path = realpathSync.native(requested);
-    const location = relative(root, path);
     if (
       path !== requested ||
-      !location ||
-      isAbsolute(location) ||
-      location === '..' ||
-      location.startsWith(`..${sep}`)
+      (!vault && (path === root || !containsPath(root, path)))
     )
       throw new Error('Invalid capture location');
     const snapshot = readLocalFile(path, captureLimit);
     if (!snapshot) throw new Error('Capture missing');
-    originalDigest = createHash('sha256').update(snapshot.bytes).digest('hex');
+    originalDigest = sha256(snapshot.bytes);
     if (expectedDigest && originalDigest !== expectedDigest)
       throw new Error('Capture changed after approval');
-    original = capture.parse(
+    original = captureSchema.parse(
       JSON.parse(
         new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes),
       ),
@@ -104,18 +108,13 @@ export function createProgressReader(
     }
     if (!original)
       return contextError(
-        'The approved progress capture is unavailable or invalid. Read the reviewed original locally.',
+        'The approved progress capture is unavailable or invalid. Ask the operator to review it.',
       );
     const view = args.data.view ?? 'default';
     const enabled = mode === 'progress' && view === 'default';
-    const result = filterProgress(
-      original.stdout,
-      original.complete && original.stderr === '' ? original.exitCode : null,
-      enabled && original.source === source,
-      'required',
-    );
+    const result = approvedProgress.run(original, enabled);
     const reason =
-      enabled && original.source !== source
+      enabled && original.source !== 'build-progress-v1'
         ? 'unsupported-source'
         : result.reason;
     // The formatter keeps the surrounding result shape identical across modes.
@@ -124,27 +123,37 @@ export function createProgressReader(
       result.decision === 'filtered'
         ? JSON.stringify({ ...original, stdout: result.output })
         : baseline;
+    const metadata = {
+      schemaVersion: 1,
+      strategy: approvedProgress.id,
+      tool: toolName,
+      connectionId,
+      sequence: count,
+      mode,
+      view,
+      originalDigest,
+      originalContentDigest: sha256(baseline),
+      outputContentDigest: sha256(text),
+      decision: result.decision,
+      classification: result.classification,
+      reason,
+      originalBytes: result.originalBytes,
+      outputBytes: result.outputBytes,
+      originalContentBytes: Buffer.byteLength(baseline),
+      outputContentBytes: Buffer.byteLength(text),
+      bytesSaved: result.originalBytes - result.outputBytes,
+      filterElapsedMs: result.elapsedMs,
+    };
+    try {
+      vault?.audit(metadata);
+    } catch {
+      return contextError(
+        'The progress audit is unavailable. Ask the operator to review the capture.',
+      );
+    }
     return {
       content: [{ type: 'text', text }],
-      _meta: {
-        'agentcore/context': {
-          schemaVersion: 1,
-          strategy: progressStrategy,
-          connectionId,
-          sequence: count,
-          mode,
-          view,
-          originalDigest,
-          outputContentDigest: createHash('sha256').update(text).digest('hex'),
-          decision: result.decision,
-          reason,
-          originalBytes: result.originalBytes,
-          outputBytes: result.outputBytes,
-          originalContentBytes: Buffer.byteLength(baseline),
-          outputContentBytes: Buffer.byteLength(text),
-          filterElapsedMs: result.elapsedMs,
-        },
-      },
+      _meta: { 'agentcore/context': metadata },
     };
   };
 }

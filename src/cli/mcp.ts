@@ -94,6 +94,7 @@ export async function serveMcp(
     contextResult?: string;
     contextMode?: ContextMode;
     contextSha256?: string;
+    contextVault?: string;
   },
   version: string,
 ) {
@@ -105,6 +106,7 @@ export async function serveMcp(
         options.contextResult,
         options.contextMode ?? 'identity',
         options.contextSha256,
+        options.contextVault,
       )
     : undefined;
   const trace = options.experimentSmoke

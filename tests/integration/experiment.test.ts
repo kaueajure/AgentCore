@@ -6,6 +6,7 @@ import process from 'node:process';
 import { Readable } from 'node:stream';
 import { expect, it } from 'vitest';
 import { observeExperiment } from '../../src/adapters/codex.js';
+import { sha256 } from '../../src/context/capture.js';
 import { runCli } from '../../src/cli/index.js';
 import { startDashboard } from '../../src/dashboard/server.js';
 import type { Experiment } from '../../src/evaluation/experiment.js';
@@ -188,4 +189,51 @@ it('extracts reported metrics and deduplicates tool events without retaining pro
       )
     ).capture,
   ).toBeNull();
+});
+
+it('records progress result digests and interpretation counters without result bodies', async () => {
+  const text = 'SYNTHETIC PRIVATE TOOL OUTPUT';
+  const item = {
+    id: 'mcp_1',
+    type: 'mcp_tool_call',
+    server: 'agentcore',
+    tool: 'agentcore_read_progress',
+  };
+  const counts = { prepare: 0, compile: 12, bundle: 0, finalize: 1 };
+  const observed = await observeExperiment(
+    [
+      { type: 'thread.started', thread_id: 'fixture' },
+      { type: 'turn.started' },
+      { type: 'item.started', item },
+      {
+        type: 'item.completed',
+        item: {
+          ...item,
+          status: 'completed',
+          result: { content: [{ type: 'text', text }] },
+        },
+      },
+      {
+        type: 'item.completed',
+        item: { ...item, id: 'mcp_2', status: 'failed' },
+      },
+      {
+        type: 'item.completed',
+        item: {
+          id: 'message_1',
+          type: 'agent_message',
+          text: JSON.stringify(counts),
+        },
+      },
+      { type: 'turn.completed' },
+    ].map((event) => JSON.stringify(event)),
+    true,
+  );
+  expect(observed.progress).toEqual({
+    progressAttempted: 1,
+    progressCalls: [{ digest: sha256(text) }, { digest: null }],
+    interpretation: counts,
+  });
+  expect(observed.capture?.snapshot.values.input_tokens).toBeNull();
+  expect(JSON.stringify(observed)).not.toContain(text);
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sha256 } from '../context/capture.js';
 import type { UsageSnapshot } from '../metrics/usage.js';
 import { classifyCodexFailure } from './codex-diagnostics.js';
 import type { CodexDiagnosticCode } from './codex-diagnostics.js';
@@ -100,6 +101,7 @@ const item = z.object({
   error: z.unknown().optional(),
   exit_code: z.number().nullable().optional(),
   result: z.unknown().optional(),
+  text: z.string().optional(),
 });
 const toolKinds = new Set([
   'command_execution',
@@ -134,6 +136,7 @@ function validSummary(result: unknown): boolean {
 
 export async function observeExperiment(
   lines: AsyncIterable<string | null> | Iterable<string | null>,
+  observeProgress = false,
 ) {
   const capture = createCodexCapture({
     countCommands: false,
@@ -152,6 +155,9 @@ export async function observeExperiment(
   let callAttempted = false;
   let callCompleted = false;
   let responseReceived = false;
+  const progressCalls: { digest: string | null }[] = [];
+  let progressAttempted = 0;
+  let interpretation: Record<string, number> | null = null;
   function note(value: unknown) {
     const error = z
       .union([
@@ -202,6 +208,43 @@ export async function observeExperiment(
           observed.tool === 'agentcore_summary';
         if (toolKinds.has(observed.type) || observed.type === 'agent_message')
           modelOutputObserved = true;
+        if (
+          observeProgress &&
+          event.type === 'item.completed' &&
+          observed.type === 'agent_message'
+        ) {
+          try {
+            interpretation = z
+              .strictObject({
+                prepare: count,
+                compile: count,
+                bundle: count,
+                finalize: count,
+              })
+              .parse(JSON.parse(observed.text ?? ''));
+          } catch {
+            interpretation = null;
+          }
+        }
+        if (
+          observeProgress &&
+          observed.type === 'mcp_tool_call' &&
+          observed.server === 'agentcore' &&
+          observed.tool === 'agentcore_read_progress'
+        ) {
+          if (event.type === 'item.started') progressAttempted++;
+          else {
+            const content = summaryResult.safeParse(observed.result);
+            progressCalls.push({
+              digest:
+                observed.status === 'completed' &&
+                observed.error == null &&
+                content.success
+                  ? sha256(content.data.content[0]!.text)
+                  : null,
+            });
+          }
+        }
         if (summary) {
           callAttempted = true;
           if (event.type === 'item.completed') {
@@ -263,10 +306,15 @@ export async function observeExperiment(
     responseReceived,
     outputInvalid: invalid,
   };
+  const progress =
+    observeProgress && !invalid
+      ? { progressAttempted, progressCalls, interpretation }
+      : null;
   try {
-    if (!invalid) return { capture: capture.finish(), tools, diagnostics };
+    if (!invalid)
+      return { capture: capture.finish(), tools, diagnostics, progress };
   } catch {
     /* Missing terminal events leave usage unavailable. */
   }
-  return { capture: null, tools, diagnostics };
+  return { capture: null, tools, diagnostics, progress };
 }

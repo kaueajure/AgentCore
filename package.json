@@ -32,6 +32,7 @@
     "format:check": "prettier --check src tests scripts benchmarks/native/*.mjs package.json tsconfig*.json *.mjs README.md .github/workflows/ci.yml",
     "test": "vitest run",
     "test:native": "node scripts/check-native-pilot.mjs",
+    "test:context": "node scripts/check-context-pilot.mjs",
     "test:package": "node scripts/check-package.mjs",
     "prepack": "npm run build"
   },

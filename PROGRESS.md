@@ -1,5 +1,13 @@
 # Progress
 
+## Protected command capture and paired pilot
+
+- Audited clean starting commit `5c27ff1`. Its existing suite passed 96 tests with one platform skip. The prior pilot placed the approved original in every agent workspace, allowing shell reads to bypass the MCP view.
+- Added a bounded UTF-8 command producer, explicit SHA-256 approval, a standalone progress strategy contract, and per-attempt external vaults with project binding and per-connection audits. The paired runner pins trial conditions and records CLI response digests, reported usage, interpretation counts and a separately reviewed independent verdict. Historical experiment records were preserved.
+- Recorded a real local `npm run build` capture at exit code 0 with 63 stdout bytes and 209 stderr bytes. This generic command capture is ineligible for compaction. Separate synthetic progress lines tested identity, compaction and recovery.
+- Codex CLI 0.177.3 on Windows validated the permission profile in four independent workspaces. Writes succeeded inside each workspace, while the shell could neither read nor open the protected capture for writing and could not list its vault. A readable file inside the workspace made the protection test fail as expected. Direct MCP stdio exposed the expected view and restored the exact original for every attempt. This stage used no provider request. Live model delivery, interpretation and efficiency remain unverified.
+- Windows passed clean install, typecheck, lint, formatting, build, Vitest (100 passed, one skipped), native verifier calibration, paired pilot checks and installed-package smoke. Hosted CI for these edits is pending. See the [paired pilot commands](docs/live-benchmark.md#paired-progress-pilot).
+
 ## Experimental progress optimization over MCP
 
 - The verified live baseline `ed702d54` used Codex CLI 0.177.3 and requested `gpt-6.2-sol` for `sqlite-rollback`. It took 55,049 ms, passed both verifier checks, and reported 105,630 input tokens, 84,992 cache-read tokens and 1,196 output tokens. The separate MCP smoke `3ed51fee` recorded a successful AgentCore summary call. Billed cost is unavailable.
