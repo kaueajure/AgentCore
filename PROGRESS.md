@@ -1,5 +1,28 @@
 # Progress
 
+## V6 live Semantic Pilot results
+
+- Ran the four authorized attempts in plan order on Windows x64 with Node 24.22.1 and native Codex CLI 0.177.3. Plan `e766f0723e3fde6e577328928c0823c1f1d5e1efee940b2d805c777798f35429` and receipt `14b28f8c549ba359c0b59981b77ead14407bf2aea67161d28861bc1cf8af2097` matched before each attempt. The account reported included quota and zero purchased credits before each attempt and after the fourth. No attempts were retried or discarded.
+
+| Attempt    | Result ID                              | Seconds |  Input | Cache reads | Output | MCP bytes | Incidents | Verifier |
+| ---------- | -------------------------------------- | ------: | -----: | ----------: | -----: | --------: | --------: | -------- |
+| 1-progress | `a1460093-9066-4c8d-b12d-ab90efaba678` |  40.804 | 127103 |      114688 |   1097 |       211 |         2 | 2/2      |
+| 1-identity | `edd8a650-f818-4a4e-b8e4-76a155f7f800` |  32.044 | 110852 |      104064 |    799 |       319 |         2 | 2/2      |
+| 2-identity | `a1248f9b-c3f7-42ea-a3cb-b50ba310ed8e` |  42.772 | 127573 |      120576 |   1225 |       319 |         2 | 2/2      |
+| 2-progress | `36e5a692-6276-4687-8c09-dbc6c36b7303` |  43.197 | 127479 |      120320 |   1295 |       211 |         2 | 2/2      |
+
+- Every attempt started and completed a model turn, exited with code 0, discovered and used the tool, and matched the single default MCP reply to its server digest and sequence. All returned correct phase counts and order, most frequent phase `compile`, and total 11. All solutions were reviewed before both independent checks passed. The common solution digest is `e93f44b10900f0caeec1fbe29e87f14ac1a365a6cb0bd5daf69a5d7b90f7efd9`. The eight recoverable tool incidents occurred after successful MCP delivery and carried exit code 1. The retained projection does not establish their specific cause.
+- The verified forensic digests in launch order are `da197da0ec062e17ebd60a6edc18d4ab21996bf181f629932806ad2eca2016f4`, `912751fce8ed792725869c2bd22a85a054a890ff72931d7187a365edfd688710`, `874ed0fe83617082d8b8cb1117ebdfef88f2165a73106694ffa1c83fbac32bf3` and `6d9608d14ab371d78e5d22541ac288affb8649ef43668c51eee643ce9b0d4ab9`. All four traces were projection-complete and all four trials met the evidence gate.
+- Neither arm requested the original. Progress demonstrated compact-only in 2/2 attempts. The earlier V5.1.1 cohort recovered in 4/4 attempts. V6 shows the behavior under default-first guidance. The wording was not randomized across cohorts, so its causal effect remains unisolated.
+- Progress used 422 MCP content bytes against Identity's 638 (33.9% fewer). Progress input was 254,582 tokens versus 238,425 for Identity. The paired Progress minus Identity input differences were +16,251 and -94. Output was 2,392 versus 2,024, cache reads were 235,008 versus 224,640, and reasoning tokens were zero in all attempts. Progress took 84.002 seconds total versus 74.816 and mean times were 42.001 versus 37.408. Measured filter processing totaled 0.529 ms versus 0.141 ms. With two pairs and a synthetic fixture unrelated to task acceptance, efficiency remains unproven. The serving model identity and billed cost were unavailable.
+- The post-pilot workflow check captured the initial SQLite verifier's real acceptance failure and passing regression under digest `05429cc8a11bea31df93920416e2b92509027d7c3db0fc721f69ec079870909f`. These diagnostics stay literal. The separate Vitest dot reporter probe captured digest `1507f61ddb14e347577f00c95b6cf11edc315582ae10bba2d7fdd459ba5e6dd6`, shortened serialized stdout from 3,881 to 581 bytes, and restored the exact original offline. The workflow arm remains gated pending task-linked output and verified live delivery.
+
+## V6 live pilot readiness
+
+- Audited clean `main` at `d3d13c1da6ebe36e0548d2e08dfc190899ccf200`. [Hosted CI](https://github.com/kaueajure/AgentCore/actions/runs/49173943716) passed all six Windows, Ubuntu and macOS jobs on Node 24.15.0 and 24.x.
+- Verified the existing `default-first-v1` plan `e766f0723e3fde6e577328928c0823c1f1d5e1efee940b2d805c777798f35429` and receipt `14b28f8c549ba359c0b59981b77ead14407bf2aea67161d28861bc1cf8af2097`. The prompt, approved fixture, verifier, native binary and compiled runner inputs matched their hashes. All four initial workspaces, protected vaults and MCP preflight audits matched, with no attempt journals or results. The verified order is `1-progress`, `1-identity`, `2-identity`, `2-progress`.
+- Native Codex CLI 0.177.3 reported ChatGPT authentication and listed `gpt-6.2-sol` in the catalog. The included windows had room at the time of the check, the purchased balance was zero, and automatic reload was off in the usage settings. Recheck before launch and before each attempt. All four V6 attempts await explicit authorization.
+
 ## Semantic recovery and validation closure
 
 - Started from clean `main` at `5c7c6ffe6567f09c0daac08bea4544fa19704302`. [Hosted CI](https://github.com/kaueajure/AgentCore/actions/runs/49170498191) passed all six Windows, Ubuntu and macOS jobs on that revision.
