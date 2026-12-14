@@ -41,6 +41,10 @@ const knownTools = new Set([
   'collab_tool_call',
   'dynamic_tool_call',
 ]);
+const benchmarkAnswer = z.strictObject({
+  baselineFailed: z.int().min(0).max(4096),
+  finalPassed: z.int().min(0).max(4096),
+});
 const vocabulary = new Set(
   'i we will need want to check verify confirm use read request recover original exact default compact counts count total totals occurrences order highest most frequent runs stages stage format ambiguity ambiguous unclear answer before after because the a an is are and or of with without for from again received response tool mcp result progress prepare compile bundle finalize error failed failure permission denied connection reset timed out timeout retry retrying completed complete transaction rollback commit solution file syntax protocol transport'.split(
     ' ',
@@ -209,7 +213,8 @@ export function createCodexForensics(workspace: string) {
           type === 'item.completed' ? JSON.parse(message) : null;
         answer =
           semanticAnswer.safeParse(parsed).data ??
-          legacyAnswer.safeParse(parsed).data;
+          legacyAnswer.safeParse(parsed).data ??
+          benchmarkAnswer.safeParse(parsed).data;
       } catch {
         /* Intermediate public message. */
       }
@@ -246,7 +251,8 @@ export function createCodexForensics(workspace: string) {
     const isWorkflow =
       item.type === 'mcp_tool_call' &&
       item.server === 'agentcore' &&
-      item.tool === 'agentcore_workflow';
+      (item.tool === 'agentcore_workflow' ||
+        item.tool === 'agentcore_benchmark');
     const args = z
       .object({
         projectRoot: z.string().optional(),
@@ -341,7 +347,7 @@ export function createCodexForensics(workspace: string) {
         : {}),
       ...(isWorkflow
         ? {
-            tool: 'agentcore_workflow',
+            tool: item.tool,
             arguments: workflowArgs ?? null,
             response:
               body === undefined

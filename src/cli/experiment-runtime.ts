@@ -222,6 +222,56 @@ export function sandboxCommand(workspace: string, args: string[]) {
   ];
 }
 
+function codexExecArgs(model: string, config: string[]) {
+  return [
+    'exec',
+    '--ignore-user-config',
+    '--ignore-rules',
+    '--ephemeral',
+    '--skip-git-repo-check',
+    '--json',
+    '--model',
+    model,
+    ...isolatedArguments(),
+    ...config,
+    '-',
+  ];
+}
+
+export function probeCodexExecArguments(
+  binary: string,
+  workspace: string,
+  model: string,
+  config: string[],
+) {
+  // Empty stdin cannot start a turn. A directory also fails schema loading
+  // if a malformed argument were interpreted as a positional prompt.
+  const result = spawnSync(
+    binary,
+    codexExecArgs(model, [...config, '--output-schema', workspace]),
+    {
+      cwd: workspace,
+      env: codexEnv(),
+      input: '',
+      encoding: 'utf8',
+      timeout: 20_000,
+      maxBuffer: 8192,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  );
+  if (
+    result.error ||
+    result.signal ||
+    result.status !== 1 ||
+    result.stdout !== '' ||
+    !/^No prompt provided via stdin\.\r?$/m.test(result.stderr)
+  )
+    throw new ExperimentError(
+      'Codex rejected the experiment command before the empty prompt check.',
+    );
+}
+
 export function launchExperiment(
   binary: string,
   workspace: string,
@@ -235,19 +285,7 @@ export function launchExperiment(
 ) {
   return observeCodexProcess(
     binary,
-    [
-      'exec',
-      '--ignore-user-config',
-      '--ignore-rules',
-      '--ephemeral',
-      '--skip-git-repo-check',
-      '--json',
-      '--model',
-      model,
-      ...isolatedArguments(),
-      ...mcpConfig,
-      '-',
-    ],
+    codexExecArgs(model, mcpConfig),
     workspace,
     prompt,
     timeoutMs,

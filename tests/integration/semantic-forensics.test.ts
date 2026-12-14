@@ -574,3 +574,108 @@ it('rejects progress payloads exceeding byte, row or occurrence limits', () => {
   expect(semanticFacts('[progress] compile | total=65536')?.total).toBe(65536);
   expect(semanticFacts(' '.repeat(65537))).toBeUndefined();
 });
+
+it('reconciles the managed Vitest payload and final counts with independent receipts', async () => {
+  const { reconcileBenchmark } =
+    await import('../../src/context/benchmark-delivery.js');
+  const common = {
+    connectionId: 'cbd1ab22-09a4-4c2f-a364-005db0b19b94',
+    projectDigest: sha256(workspace),
+    source: 'vitest-dot-v5',
+    mode: 'compact',
+  };
+  const scope = {
+    workspaceDigest: common.projectDigest,
+    mode: 'compact' as const,
+    initialDigest: sha256('broken'),
+    finalDigest: sha256('fixed'),
+  };
+  const test = (id: number) => ({
+    ...common,
+    sequence: id,
+    operation: 'test',
+    runId: `cbd1ab22-09a4-4c2f-a364-005db0b19b9${id}`,
+    candidateDigest: id === 1 ? scope.initialDigest : scope.finalDigest,
+    exitCode: id === 1 ? 1 : 0,
+    strategy: id === 1 ? 'identity' : 'vitest-dot-v5',
+    outputContentDigest: sha256(`response-${id}`),
+    originalContentBytes: 100,
+    outputContentBytes: id === 1 ? 100 : 50,
+    durationMs: id,
+  });
+  const audit = [{ ...common, event: 'catalog-served' }, test(1), test(2)];
+  const call = (id: number) => ({
+    id: `item_${id}`,
+    type: 'mcp_tool_call',
+    server: 'agentcore',
+    tool: 'agentcore_benchmark',
+    arguments: { operation: 'test' },
+  });
+  const complete = (id: number) => ({
+    type: 'item.completed',
+    item: {
+      ...call(id),
+      status: 'completed',
+      result: {
+        content: [{ type: 'text', text: `response-${id}` }],
+      },
+    },
+  });
+  const projected = await observeExperiment(
+    events(
+      ...start,
+      { type: 'item.started', item: call(1) },
+      complete(1),
+      { type: 'item.started', item: call(2) },
+      complete(2),
+      {
+        type: 'item.completed',
+        item: {
+          id: 'item_3',
+          type: 'agent_message',
+          text: '{"baselineFailed":1,"finalPassed":17}',
+        },
+      },
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  const trace = projected.forensics?.rows ?? [];
+  const facts = { baselineFailed: 1, finalPassed: 17 };
+  expect(reconcileBenchmark(audit, trace, scope, facts)).toMatchObject({
+    delivered: true,
+    discovered: true,
+    compactDelivered: true,
+    taskSequence: true,
+    interpretation: true,
+    deliveredBytes: 150,
+    originalBytes: 200,
+    recoveryCalls: 0,
+  });
+  expect(
+    reconcileBenchmark(
+      [
+        audit[0],
+        audit[1],
+        { ...audit[2], outputContentDigest: sha256('tampered') },
+      ],
+      trace,
+      scope,
+      facts,
+    ),
+  ).toMatchObject({ delivered: false, compactDelivered: false });
+  expect(
+    reconcileBenchmark(
+      audit,
+      trace,
+      { ...scope, finalDigest: sha256('other') },
+      facts,
+    ).taskSequence,
+  ).toBe(false);
+  expect(
+    reconcileBenchmark(audit, trace, scope, { ...facts, finalPassed: 18 })
+      .interpretation,
+  ).toBe(false);
+  expect(JSON.stringify(trace)).not.toContain('response-2');
+});

@@ -1,4 +1,5 @@
 const messages = {
+  'cli-arguments': 'Codex rejected the experiment command-line arguments.',
   'model-unavailable':
     'Codex reported that the requested model is invalid or unavailable.',
   authentication: 'Codex reported an authentication or authorization failure.',
@@ -18,6 +19,12 @@ export type CodexDiagnostic = { code: CodexDiagnosticCode; message: string };
 export function classifyCodexFailure(
   value: string,
 ): CodexDiagnosticCode | undefined {
+  if (
+    /^error: (?:unexpected argument\b|the following required arguments were not provided:)/i.test(
+      value,
+    )
+  )
+    return 'cli-arguments';
   if (
     /\b(?:model_not_found|invalid_model|unsupported_model|model_unavailable|model_access_denied)\b|\bmodel\b[^\r\n]{0,180}\b(?:not found|does not exist|not supported|not available|unavailable|do not have access|not allowed|not accessible)\b|\b(?:invalid|unknown|unsupported) model\b/i.test(
       value,

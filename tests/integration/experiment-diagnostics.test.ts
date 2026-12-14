@@ -136,6 +136,18 @@ it('classifies bounded stderr and retains no credential or path text', async () 
   expect(JSON.stringify(observed)).not.toMatch(/PRIVATE_TOKEN|PRIVATE_PATH/);
 });
 
+it('records a CLI argument rejection before a turn without keeping the rejected argument', async () => {
+  const observed = await runFixture(
+    [],
+    "error: unexpected argument 'PRIVATE_ARGUMENT' found\n",
+    2,
+  );
+  expect(observed.exitCode).toBe(2);
+  expect(observed.stderrReasons).toEqual(['cli-arguments']);
+  expect(observed.capture).toBeNull();
+  expect(JSON.stringify(observed)).not.toContain('PRIVATE_ARGUMENT');
+});
+
 it('distinguishes MCP startup failure from a discovered tool left unused', async () => {
   const failed = await runFixture(
     [

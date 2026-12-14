@@ -2,6 +2,8 @@
 
 The three routes use the same stdio MCP server, fixed command dispatch, workspace-bound vault, process limits, audit receipts and recovery authorization. The client can request a test or recover an eligible original by run ID. It cannot choose a command, path, reporter, candidate file or package. The operator supplies the trusted template and native Codex CLI. Each command receives a new sandbox working directory and a snapshot of the single candidate file. Keep the template outside any agent-editable directory.
 
+The Vitest-only live-pair preparation and authorization procedure are documented in [V10.1 Vitest live pair](vitest-live-pair.md).
+
 ## Local execution
 
 Run from the repository after installing the locked dependencies. The npm preflight copies the existing build, so rebuild after source changes. These commands invoke the local Codex sandbox and a separate MCP protocol client.

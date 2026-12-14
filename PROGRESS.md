@@ -1,10 +1,44 @@
 # Progress
 
+## V10.1 Vitest R2 live result
+
+- Completed the authorized sequential pair under plan `d269054b301427eb6f580a0f6ce837ed405d2ad8f986fee063fa9ef5f80a4d8c` with Codex CLI 0.177.1 and requested model `gpt-6.2-sol`. Identity ran first. The CLI did not report the serving model ID or cost. Before both attempts and after the pair, the read-only account check reported no purchased credits.
+- Four managed MCP responses matched the Codex client trace and server audit digests. Both agents reported one baseline failure and 17 final passes. Both changed the candidate and passed independent CRLF acceptance and regression on the exact final digest. The compact final test reply went from 2,023 to 1,381 bytes. Neither agent requested recovery. Operator recomputation matched the original, test-status and delivered digests for all four responses.
+
+| Metric | Identity | AgentCore compact |
+| --- | ---: | ---: |
+| Input tokens | 135,290 | 163,395 |
+| Cache-read tokens | 126,208 | 136,832 |
+| Input less cache reads | 9,082 | 26,563 |
+| Output tokens | 904 | 900 |
+| Reasoning tokens | 81 | 96 |
+| Original MCP bytes | 5,614 | 5,621 |
+| Delivered MCP bytes | 5,614 | 4,979 |
+| Elapsed seconds | 114.924 | 118.251 |
+| MCP round-trip seconds, baseline and final | 30.819 / 25.900 | 27.247 / 30.045 |
+| MCP calls / recovery calls | 2 / 0 | 2 / 0 |
+| Native commands / recoverable incidents | 4 / 2 | 5 / 2 |
+| Independent acceptance and regression | 2/2 | 2/2 |
+
+- Compact saved 642 bytes from its own originals. Against Identity, it sent 635 fewer MCP bytes, used 28,105 more input tokens (+20.8%) and took 3.327 seconds longer. Total reported input was 298,685 tokens, above the preparation estimate. The pair confirms delivery and quality on this task. It provides no observed token or time advantage. Fixed order, cache differences and different native command trajectories limit causal attribution. Exclusive access to compact output remains unverified.
+- Identity `c7a9de7e-d694-4fbe-a280-0f299bd82d0d` trace SHA-256 `d6f7fc609b2b778bc8257472b597b3202c0fbc045f47174aa96056fdc249c474`. Compact `456d49e6-e754-4942-b40b-f5cac8c858b9` trace SHA-256 `8c59c6bb148048f7ae273625c14a2c1bb586b705b0b0a7939b666d4e884df048`. Both traces were complete within the public projection scope.
+
+## V10.1 Vitest live pair preparation
+
+- Added a single-pair runner for the existing Vitest CRLF task. Identical starting files, a common prompt, separate protected workspaces and the same finite runtime and tool limits apply to both arms.
+- Extended the Codex public trace to reconcile the managed Vitest tool lifecycle and response digests against its independent MCP audit. The runner validates the final candidate with the existing standalone CRLF and regression harness. [Vitest live-pair protocol](docs/vitest-live-pair.md)
+- Revalidated the historical Vitest receipt without changing it and reran the managed protocol preflight. The new receipt SHA-256 is `e45df53091bbdb875baf9dccad09f88cb610e7438cc34c2c9315ffa63f649126`. The corrected compact capture was 2,018 to 1,376 bytes with exact recovery. Local `validate:quick` and `validate:full` passed on Windows with 127 tests passed and one platform skip, including the new reconciliation regression.
+- The Windows plan `8002705ec39283cf30669ecea5ff9b36464dc1c106cb6830c725c24295ebf53b` passed independent calibration and sandbox admission in both neutral workspaces. The runner rejected a command presenting the correct digest without the authorization flag and created no launch journal.
+- The V10 reference commit `735298ac30378598133f0e4e1c471b2059b92ecd` passed all six hosted Windows, Ubuntu and macOS Node 24.15.0 and 24.x jobs before the V10.1 live pair. [V10 hosted CI](https://github.com/kaueajure/AgentCore/actions/runs/49201323111)
+- The authorized pair for plan `8002705ec39283cf30669ecea5ff9b36464dc1c106cb6830c725c24295ebf53b` ended before a model turn in both arms. Identity `cb6b26ed-0c74-4674-9521-1961221abec3` and compact `cab6b7eb-ded9-412d-a4c0-1f37857e5780` both exited with status 2. Neither recorded an MCP call or provider usage. Both candidates matched the broken fixture, failed CRLF acceptance and passed the regression group.
+- Reproduced the exit without a prompt. The bare MCP startup timeout setting was interpreted as a prompt and the CLI rejected the trailing stdin argument. The runner now pairs every MCP setting with its own configuration flag and exercises the exact command with empty stdin during admission. A separate local App Server probe opened an ephemeral thread and discovered the managed tool without starting a turn. The original pair remains preserved.
+- After the fix, Windows `validate:full` passed with 128 tests and one platform skip, including coverage for sanitized CLI argument failures. The actual Codex 0.177.1 parser accepted the corrected arguments with empty stdin and the startup guard rejected the malformed variant. The pair runner now reports a failing process status when either arm fails.
+
 ## V10 managed benchmark integration
 
 - The V9 commit `82e4f58dcf7fc1cce83d0052b4ee4cf20714ac1f` passed all six hosted jobs across Windows, Ubuntu and macOS on Node 24.15.0 and 24.x. [V9 hosted CI](https://github.com/kaueajure/AgentCore/actions/runs/49192311478)
 - Added managed preflights for Vitest dot output, TypeScript emissions and npm inventories. The routes share a bounded stdio MCP entry point, a protected workspace-bound vault, digest-checked recovery and per-connection audits. Current scope and reproducibility commands are in [the managed benchmark protocol](docs/managed-benchmarks.md).
-- Local Windows preflights validated all three sources with the sandboxed commands and a separate stdio MCP client. The corrected reference payloads were 2,027 to 1,385 bytes for Vitest, 4,738 to 3,060 bytes for the TypeScript privacy-preserving identity view, and 15,070 to 14,644 bytes for npm. Each broken baseline failed acceptance, the corrected references passed, and exact recovery matched the capture digests. Hosted V10 and delivery to a model remain unverified.
+- Local Windows preflights validated all three sources with the sandboxed commands and a separate stdio MCP client. The corrected reference payloads were 2,027 to 1,385 bytes for Vitest, 4,738 to 3,060 bytes for the TypeScript privacy-preserving identity view, and 15,070 to 14,644 bytes for npm. Each broken baseline failed acceptance, the corrected references passed, and exact recovery matched the capture digests. Model delivery for these sources remains unverified.
 
 ## V8.1 validation and workflow selection
 
