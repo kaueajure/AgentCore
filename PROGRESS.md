@@ -1,5 +1,11 @@
 # Progress
 
+## V10 managed benchmark integration
+
+- The V9 commit `82e4f58dcf7fc1cce83d0052b4ee4cf20714ac1f` passed all six hosted jobs across Windows, Ubuntu and macOS on Node 24.15.0 and 24.x. [V9 hosted CI](https://github.com/kaueajure/AgentCore/actions/runs/49192311478)
+- Added managed preflights for Vitest dot output, TypeScript emissions and npm inventories. The routes share a bounded stdio MCP entry point, a protected workspace-bound vault, digest-checked recovery and per-connection audits. Current scope and reproducibility commands are in [the managed benchmark protocol](docs/managed-benchmarks.md).
+- Local Windows preflights validated all three sources with the sandboxed commands and a separate stdio MCP client. The corrected reference payloads were 2,027 to 1,385 bytes for Vitest, 4,738 to 3,060 bytes for the TypeScript privacy-preserving identity view, and 15,070 to 14,644 bytes for npm. Each broken baseline failed acceptance, the corrected references passed, and exact recovery matched the capture digests. Hosted V10 and delivery to a model remain unverified.
+
 ## V8.1 validation and workflow selection
 
 - Audited `8bbf8e44ddd48494a1d51d488449d460f2fc98c7`. [Hosted CI](https://github.com/kaueajure/AgentCore/actions/runs/49187313311) passed five jobs. Both Windows jobs used image `windows-2025-vs2026`, version `20261207.335.1`. The Node 24.15.0 context step passed in 27 seconds. [Windows Node 24.23.0](https://github.com/kaueajure/AgentCore/actions/runs/49187313311/job/151313938708) failed after 18 seconds at the initial root ACL protection in `prepare-context-pilot.mjs`, with the previous 15-second PowerShell limit. Existing logs cannot distinguish launch latency from work inside PowerShell. Six local Node 24.22.1 probes measured 245–285 ms startup, 498–541 ms root protection and 473–490 ms verification, so the hosted delay was not reproduced locally.

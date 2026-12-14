@@ -1,5 +1,7 @@
 # Workflow efficiency benchmark
 
+The V10 source contracts and local MCP preflight commands are documented in [Managed benchmark preflights](managed-benchmarks.md).
+
 ## V8 paired audit
 
 The approved plan `8bebac50384c916f56c8f9ddafc4bf4b55cca10f3d69bc47468786a950e3d177` and preflight `10f271fc872c43e746eaba79f9dde67d45b98d296d6cc9898ed0b3fe6b27c52c` remain the historical reference. Four trial traces, all eight audited deliveries, four candidate/passing-test fingerprints, four reassessments and six preflight recoveries were independently checked against the saved bytes. Neither live arm requested recovery. See [the individual readings and hashes](../PROGRESS.md#v8-live-managed-workflow-results).
