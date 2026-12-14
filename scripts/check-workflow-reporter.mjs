@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { captureSchema, sha256 } from '../dist/context/capture.js';
 import {
   protectNewPilotDirectory,
@@ -92,10 +93,27 @@ for (const control of [
   assert.equal(encode({ ...capture, ...control }), capture.stdout);
 }
 assert.ok(capture.complete && capture.exitCode === 0);
+const visible = stripVTControlCharacters(capture.stdout);
+const summary = /^\s*Tests\s+(\d+) passed\s+\((\d+)\)\s*$/m.exec(visible);
+assert.ok(summary && Number(summary[1]) > 0 && summary[1] === summary[2]);
+const passedTests = Number(summary[1]);
+const statusMarkers = visible
+  .split(/\r?\n/)
+  .filter((line) => /^\u00b7+$/.test(line))
+  .reduce((n, line) => n + line.length, 0);
+assert.equal(statusMarkers, passedTests);
+const encoding = join(directory, 'vitest-dot-encoding.json');
+const representation = JSON.stringify(compact);
+writeFileSync(encoding, representation, { flag: 'wx', mode: 0o600 });
+sealNewPilotArtifacts(directory, [encoding]);
 process.stdout.write(
   JSON.stringify({
     capture: artifact,
+    encoding,
     captureDigest: receipt.sha256,
+    originalDigest: sha256(capture.stdout),
+    compactDigest: sha256(representation),
+    passedTests,
     stdoutBytes: receipt.stdoutBytes,
     stderrBytes: receipt.stderrBytes,
     identityJsonBytes: Buffer.byteLength(JSON.stringify(capture.stdout)),

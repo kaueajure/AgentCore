@@ -34,6 +34,7 @@
     "test:native": "node scripts/check-native-pilot.mjs",
     "test:context": "node scripts/check-context-pilot.mjs",
     "test:package": "node scripts/check-package.mjs",
+    "benchmark:workflow-sources": "node scripts/check-workflow-sources.mjs",
     "validate:quick": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run test:native && npm run prepack && npm run test:context && git diff --check",
     "validate:full": "npm ci --no-audit --no-fund && npm run validate:quick && npm run test:package -- --built",
     "prepack": "npm run build"

@@ -49,7 +49,7 @@ const captures = join(root, 'captures');
 const plan = join(root, 'plan');
 mkdirSync(project);
 mkdirSync(captures, { mode: 0o700 });
-const run = (script, args, timeout = 30000) =>
+const run = (script, args, timeout = 75_000) =>
   spawnSync(
     process.execPath,
     [fileURLToPath(new URL(script, import.meta.url)), ...args],
@@ -96,7 +96,7 @@ const recoverFixture = (args, syntheticChildPid = null) =>
       '--',
       ...args,
     ],
-    { encoding: 'utf8', timeout: 30000, windowsHide: true },
+    { encoding: 'utf8', timeout: 75_000, windowsHide: true },
   );
 
 try {

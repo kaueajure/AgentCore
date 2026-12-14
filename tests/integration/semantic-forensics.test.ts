@@ -164,6 +164,7 @@ it('attributes managed results and diagnoses failed commands without retaining t
           id: 'item_9',
           status: 'failed',
           exit_code: 1,
+          command: 'node --test private-argument',
           aggregated_output: 'not ok 1 case\nprivate-output',
         },
       },
@@ -197,6 +198,16 @@ it('attributes managed results and diagnoses failed commands without retaining t
     /private-(argument|result|output)/,
   );
   expect(result.forensics?.incidents).toHaveLength(1);
+  expect(result.forensics?.rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        data: expect.objectContaining({
+          callId: 'item_9',
+          commandScope: { mentionsBoundVault: false, mentionsTestRunner: true },
+        }),
+      }),
+    ]),
+  );
 });
 
 it('keeps scoped public chronology and excludes private messages, paths and outputs', async () => {

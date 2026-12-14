@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { containsPath } from './capture.js';
 
 const policy = String.raw`
@@ -8,8 +9,11 @@ $ErrorActionPreference = 'Stop'
 $stage = 'read-input'
 $index = -1
 $ownerClass = 'unchecked'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+[Console]::Error.WriteLine('AGENTCORE_ACL_PHASE startup 0')
 try {
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+[Console]::Error.WriteLine(('AGENTCORE_ACL_PHASE input {0}' -f $clock.ElapsedMilliseconds))
 $stage = 'resolve-token-sids'
 $token = [Security.Principal.WindowsIdentity]::GetCurrent()
 $identity = $token.User
@@ -33,6 +37,7 @@ if ($request.initialize) {
   }
   $stage = 'apply-root-acl'
   $root.SetAccessControl($acl)
+  [Console]::Error.WriteLine(('AGENTCORE_ACL_PHASE root-applied {0}' -f $clock.ElapsedMilliseconds))
 }
 for ($index = 0; $index -lt $request.paths.Count; $index++) {
   $path = $request.paths[$index]
@@ -78,6 +83,7 @@ for ($index = 0; $index -lt $request.paths.Count; $index++) {
     if ($request.trace) { [Console]::Out.WriteLine(('owner-normalized object[{0}] token-default' -f $index)) }
   }
 }
+[Console]::Out.WriteLine(('AGENTCORE_ACL_OK {0}' -f $clock.ElapsedMilliseconds))
 } catch {
   $failure = $_.Exception
   while ($failure.InnerException) { $failure = $failure.InnerException }
@@ -85,6 +91,38 @@ for ($index = 0; $index -lt $request.paths.Count; $index++) {
   exit 1
 }
 `;
+
+const firstTimeoutMs = 15_000;
+const totalTimeoutMs = 45_000;
+
+/** Retry only a terminated timeout. A partial execution never confirms an ACL. */
+export function confirmWindowsAcl(
+  execute: (timeout: number) => Buffer,
+  clock = () => performance.now(),
+) {
+  const started = clock();
+  for (const budget of [firstTimeoutMs, totalTimeoutMs - firstTimeoutMs]) {
+    const remaining = Math.floor(totalTimeoutMs - (clock() - started));
+    if (remaining <= 0) break;
+    try {
+      const response = execute(Math.min(budget, remaining));
+      if (
+        !/(?:^|\n)AGENTCORE_ACL_OK \d+\r?\n?$/.test(response.toString('utf8'))
+      )
+        throw new Error('PowerShell did not confirm the ACL');
+      return response;
+    } catch (error) {
+      const info = error as { code?: string; signal?: string };
+      if (
+        info.code !== 'ETIMEDOUT' ||
+        info.signal !== 'SIGKILL' ||
+        budget !== firstTimeoutMs
+      )
+        throw error;
+    }
+  }
+  throw new Error('Windows ACL deadline expired');
+}
 
 function applyPolicy(
   paths: string[],
@@ -98,43 +136,56 @@ function applyPolicy(
 ) {
   if (process.platform !== 'win32') return;
   try {
-    const diagnostics = execFileSync(
-      join(
-        process.env.SystemRoot ?? 'C:\\Windows',
-        'System32',
-        'WindowsPowerShell',
-        'v1.0',
-        'powershell.exe',
-      ),
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(policy, 'utf16le').toString('base64'),
-      ],
-      {
-        input: JSON.stringify({ paths, ...options }).replace(
-          /[^ -~]/g,
-          (character) =>
-            '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
+    const diagnostics = confirmWindowsAcl((timeout) =>
+      execFileSync(
+        join(
+          process.env.SystemRoot ?? 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe',
         ),
-        timeout: 15000,
-        maxBuffer: 32768,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      },
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          Buffer.from(policy, 'utf16le').toString('base64'),
+        ],
+        {
+          input: JSON.stringify({ paths, ...options }).replace(
+            /[^ -~]/g,
+            (character) =>
+              '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
+          ),
+          timeout,
+          killSignal: 'SIGKILL',
+          maxBuffer: 32768,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        },
+      ),
     );
-    if (options.trace) process.stdout.write(diagnostics);
+    if (options.trace)
+      process.stdout.write(
+        diagnostics
+          .toString('utf8')
+          .replace(/^AGENTCORE_ACL_OK \d+\r?\n?/m, ''),
+      );
   } catch (error) {
     const info = error as { stderr?: Buffer; code?: string; status?: number };
     const detail =
       /(?:^|\n)AGENTCORE_ACL (-?\d+) ([a-z-]+) ([a-z-]+) ([A-Za-z0-9_.+]+) (-?\d+)\r?(?:\n|$)/.exec(
         info.stderr?.toString('utf8') ?? '',
       );
+    const phase = Array.from(
+      (info.stderr?.toString('utf8') ?? '').matchAll(
+        /(?:^|\n)AGENTCORE_ACL_PHASE (startup|input|root-applied) (\d+)/g,
+      ),
+    ).at(-1);
     const reason = detail
       ? `${detail[2]} for object[${detail[1]}] (${detail[3]}, ${detail[4]}, HRESULT ${detail[5]})`
       : info.code === 'ETIMEDOUT'
-        ? 'PowerShell timed out'
+        ? `PowerShell timed out (last phase ${phase ? phase[1] + ' at ' + phase[2] + ' ms' : 'before startup'})`
         : `PowerShell diagnostics unavailable (exit ${info.status ?? 'unknown'})`;
     // The raw process exception can contain command paths and captured streams.
     // eslint-disable-next-line preserve-caught-error

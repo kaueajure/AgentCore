@@ -11,6 +11,7 @@ import { sandboxCommand } from '../dist/cli/experiment-runtime.js';
 import { serveMcp } from '../dist/cli/mcp.js';
 import { captureLimit, sha256 } from '../dist/context/capture.js';
 import { contextError } from '../dist/context/mcp-progress.js';
+import { compactNodeTestDots } from '../dist/context/node-test-dot.js';
 import { openContextAudit } from '../dist/context/vault.js';
 import { sealNewPilotArtifacts } from '../dist/context/windows-acl.js';
 import { readLocalFile } from '../dist/installation/files.js';
@@ -124,34 +125,24 @@ function call(args) {
     const { operation } = parsed.data;
     const original = operation === 'original';
     let result;
-    if (!original) result = trustedRun();
-    else {
+    let full;
+    if (!original) {
+      result = trustedRun();
+      full = JSON.stringify(result);
+    } else {
       const saved = captures.get(parsed.data.runId);
       const stored = saved && readLocalFile(saved.file, captureLimit);
       if (!stored || sha256(stored.bytes) !== saved.digest)
         return contextError('Original unavailable for this connection.');
-      result = JSON.parse(stored.bytes.toString('utf8'));
+      full = stored.bytes.toString('utf8');
+      result = JSON.parse(full);
     }
-    const full = JSON.stringify(result);
     const start = performance.now();
     const condensed =
-      !original &&
-      mode === 'progress' &&
-      result.complete &&
-      result.exitCode === 0 &&
-      result.stderr === ''
-        ? result.stdout.replace(
-            /(^|\n)(\.{16,})(?=\r?\n|$)/g,
-            (_, start, dots) => `${start}[${dots.length} passed]`,
-          )
+      !original && mode === 'progress'
+        ? compactNodeTestDots(result)
         : result.stdout;
-    // A successful native dot report is an exact grammar. Unknown lines must never look like encoding markers.
-    const filtered =
-      condensed !== result.stdout &&
-      /^\.+(?:\r?\n\.+)*\r?\n?$/.test(result.stdout) &&
-      condensed.replace(/\[(\d+) passed\]/g, (_, count) =>
-        '.'.repeat(Number(count)),
-      ) === result.stdout;
+    const filtered = condensed !== result.stdout;
     const text = filtered
       ? JSON.stringify({ ...result, stdout: condensed })
       : full;

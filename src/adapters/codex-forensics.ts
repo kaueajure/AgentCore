@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { basename, dirname, join } from 'node:path';
 import { captureSchema, sha256 } from '../context/capture.js';
 import {
   legacyAnswer,
@@ -9,6 +10,7 @@ import { classifyCodexFailure } from './codex-diagnostics.js';
 
 const fields = z.object({
   aggregated_output: z.string().optional(),
+  command: z.string().optional(),
   id: z.string().max(128).optional(),
   item_id: z.string().max(128).optional(),
   incident_id: z.string().max(128).optional(),
@@ -75,6 +77,10 @@ type Failure = {
 };
 
 export function createCodexForensics(workspace: string) {
+  const vault = join(dirname(workspace), 'vault', basename(workspace)).replace(
+    /\\/g,
+    '/',
+  );
   const rows: EventRow[] = [];
   const failures: Failure[] = [];
   let ordinal = 0;
@@ -292,6 +298,23 @@ export function createCodexForensics(workspace: string) {
             ? 'failed'
             : 'pending',
       exitCode: item.exit_code ?? null,
+      ...(item.type === 'command_execution' &&
+      item.command &&
+      item.command.length <= 8192
+        ? {
+            commandScope: {
+              mentionsBoundVault: item.command
+                .replace(/\\/g, '/')
+                .split(vault)
+                .slice(1)
+                .some((suffix) => !suffix || /^[/\s'";,)]/.test(suffix)),
+              mentionsTestRunner:
+                /\b(?:node(?:\.exe)?\s+--test|vitest(?:\.mjs)?|npm(?:\.cmd)?\s+(?:run\s+)?test)\b/i.test(
+                  item.command,
+                ),
+            },
+          }
+        : {}),
       ...(isProgress
         ? {
             tool: 'agentcore_read_progress',

@@ -97,6 +97,8 @@ After building, `node scripts/check-workflow-reporter.mjs` runs the real Vitest 
 
 ### Managed Workflow Pilot V8
 
+See the [workflow efficiency benchmark](workflow-efficiency.md) for the paired security audit, three real output sources and proposed ten-pair cohort.
+
 The workflow pilot targets the CRLF boundary defect in AgentCore's production JSONL reader at `09c04bb751e3614dd6b2e1d0b8c7f692b8f87992`. It compiles that pinned file into four independent workspaces. The managed `agentcore_workflow` tool runs the pinned Node test workflow against the current candidate inside the Codex sandbox. It accepts only `test` and `original` with a connection-bound run ID. It returns the actual exit status, streams and termination reason. Progress encodes exact successful dot-reporter rows in the returned tool content. Both arms retain the original in a protected vault outside the workspace. A failed test, nonempty stderr, unknown output or incomplete run passes through.
 
 The tool executes inside a managed MCP call and transforms that call's own result before returning it. Native Codex tool results keep their existing route. `exec --json` supplies client-side receipt evidence and App Server supplies account/catalog reads. Codex `PostToolUse` block/stop feedback has different semantics from a shape-preserving output replacement. [Codex hooks](https://learn.chatgpt.com/docs/hooks#posttooluse) · [App Server](https://learn.chatgpt.com/docs/app-server)
