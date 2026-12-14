@@ -35,12 +35,26 @@ export function openContextVault(
   pilotRoot?: string,
 ) {
   if (
-    !isAbsolute(requested) ||
     !/^[a-z0-9][a-z0-9-]{0,63}\.json$/.test(file) ||
     !digest ||
     !/^[a-f0-9]{64}$/.test(digest)
   )
     throw new Error('Expected a vault capture name and approval digest.');
+  return {
+    file: join(requested, file),
+    ...openContextAudit(root, requested, connectionId, pilotRoot, file),
+  };
+}
+
+export function openContextAudit(
+  root: string,
+  requested: string,
+  connectionId: string,
+  pilotRoot?: string,
+  capture?: string,
+) {
+  if (!isAbsolute(requested))
+    throw new Error('Expected an absolute vault directory.');
   const directory = separatedDirectory(root, requested);
   if (pilotRoot) {
     if (
@@ -54,7 +68,7 @@ export function openContextVault(
       [
         pilotRoot,
         directory,
-        join(directory, file),
+        ...(capture ? [join(directory, capture)] : []),
         join(directory, 'project.sha256'),
       ],
       true,
@@ -67,7 +81,6 @@ export function openContextVault(
   const audit = join(directory, `audit-${connectionId}.jsonl`);
   let created = false;
   return {
-    file: join(directory, file),
     audit(metadata: object) {
       // An exclusive file per connection avoids collisions and mixed audit streams.
       const previous = created ? lstatSync(audit) : undefined;

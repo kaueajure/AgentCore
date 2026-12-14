@@ -95,6 +95,23 @@ The **Real Workflow Pilot** requires evidence produced by a task-linked developm
 
 After building, `node scripts/check-workflow-reporter.mjs` runs the real Vitest integration suite and captures its dot reporter outside the checkout. The offline probe encodes only entire rows of identical successful-status glyphs from the observed reporter format and verifies byte-for-byte expansion. All other rows stay literal. Failed or incomplete runs and nonempty stderr pass through. The probe measures serialized stdout and supplies a candidate for a future task-linked workflow. The live runner remains gated. Codex hook feedback and Claude Code's shape-compatible replacement have distinct contracts and require separate delivery checks.
 
+### Managed Workflow Pilot V8
+
+The workflow pilot targets the CRLF boundary defect in AgentCore's production JSONL reader at `09c04bb751e3614dd6b2e1d0b8c7f692b8f87992`. It compiles that pinned file into four independent workspaces. The managed `agentcore_workflow` tool runs the pinned Node test workflow against the current candidate inside the Codex sandbox. It accepts only `test` and `original` with a connection-bound run ID. It returns the actual exit status, streams and termination reason. Progress encodes exact successful dot-reporter rows in the returned tool content. Both arms retain the original in a protected vault outside the workspace. A failed test, nonempty stderr, unknown output or incomplete run passes through.
+
+The tool executes inside a managed MCP call and transforms that call's own result before returning it. Native Codex tool results keep their existing route. `exec --json` supplies client-side receipt evidence and App Server supplies account/catalog reads. Codex `PostToolUse` block/stop feedback has different semantics from a shape-preserving output replacement. [Codex hooks](https://learn.chatgpt.com/docs/hooks#posttooluse) · [App Server](https://learn.chatgpt.com/docs/app-server)
+
+```powershell
+node scripts/workflow-pilot.mjs prepare $planRoot $codex
+node scripts/workflow-pilot.mjs preflight $planRoot $codex
+```
+
+The preflight uses the official pinned native CLI sandbox without a model turn. It exercises real commands over stdio MCP, verifies the base acceptance failure, positive reference, byte-exact original view, digests, invalid request rejection and protected-path denial. After explicit authorization, run `node scripts/workflow-pilot.mjs run $planRoot $codex ATTEMPT --authorize-live` in the order stored in `workflow-plan.json`. Use `show` to inspect results and `verify ... ATTEMPT --reviewed-candidate` only after reviewing the candidate. The final candidate digest must match the last passing managed test and the independently verified file. Review the projected native command events for alternate routes. Direct access to an equivalent original through another route cannot be ruled out just from the managed audit.
+
+Compare the four scheduled attempts in their original pairs. Report observed usage and cache counters separately, MCP bytes including recovery, test process and filter timings, errors and independent verdicts. This first workflow pilot establishes feasibility. A larger, preregistered sample with comparable outcome coverage is needed to estimate an efficiency effect. Pricing and the serving model identity remain unavailable unless independently supplied.
+
+The [first live V8 cohort](../PROGRESS.md#v8-live-managed-workflow-results) matched all eight MCP response digests. Both Progress attempts received the compact passing response before their final answers. The original one-row verifier misclassified the Node reporter's wrapped regression output. The corrected verifier counts the pinned number of passing markers over multiple rows. For this historical cohort only, `node scripts/workflow-pilot.mjs reassess $planRoot $codex ATTEMPT --reviewed-candidate` reruns the same sandboxed checks and writes a separate verdict bound to the original verdict, solution and forensic trace. Future live runs require a new preflight with the corrected runner digest.
+
 ### Local preparation
 
 From a built checkout, use a new semantic plan directory outside your repositories. Review the whole capture before approving its hash. Schema v3 records the modality, provenance and unavailable efficiency scope. Existing v2 plans remain historical and require a new plan for the revised pilot.

@@ -143,6 +143,62 @@ it('retains the observed view with each digest without retaining arguments', asy
   ]);
 });
 
+it('attributes managed results and diagnoses failed commands without retaining their output', async () => {
+  const result = await observeExperiment(
+    events(
+      ...start,
+      {
+        type: 'item.completed',
+        item: {
+          ...tool,
+          tool: 'agentcore_workflow',
+          status: 'completed',
+          arguments: { operation: 'test', private: 'private-argument' },
+          result: { content: [{ type: 'text', text: 'private-result' }] },
+        },
+      },
+      {
+        type: 'item.completed',
+        item: {
+          type: 'command_execution',
+          id: 'item_9',
+          status: 'failed',
+          exit_code: 1,
+          aggregated_output: 'not ok 1 case\nprivate-output',
+        },
+      },
+      finish,
+    ),
+    true,
+    workspace,
+  );
+  expect(result.forensics?.rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        event: 'item.completed',
+        data: expect.objectContaining({
+          tool: 'agentcore_workflow',
+          arguments: { operation: 'test' },
+          response: { digest: sha256('private-result'), toolError: false },
+        }),
+      }),
+      expect.objectContaining({
+        event: 'tool.error',
+        data: expect.objectContaining({
+          callId: 'item_9',
+          exitCode: 1,
+          toolType: 'command_execution',
+          commandDiagnostic: 'test-failure',
+        }),
+      }),
+    ]),
+  );
+  expect(JSON.stringify(result.forensics)).not.toMatch(
+    /private-(argument|result|output)/,
+  );
+  expect(result.forensics?.incidents).toHaveLength(1);
+});
+
 it('keeps scoped public chronology and excludes private messages, paths and outputs', async () => {
   const privateText = 'secret@example.test sk-synthetic-credential';
   const result = await observeExperiment(

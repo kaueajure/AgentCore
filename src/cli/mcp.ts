@@ -97,6 +97,11 @@ export async function serveMcp(
     contextVault?: string;
     contextPilotRoot?: string;
     contextFormatV2?: boolean;
+    managedTool?: {
+      definition: typeof progressTool;
+      call: (args: unknown) => object;
+      catalogServed: () => void;
+    };
   },
   version: string,
 ) {
@@ -165,11 +170,38 @@ export async function serveMcp(
       reply(id, { error: { code: -32002, message: 'Initialize first' } });
     } else if (method === 'tools/list') {
       reply(id, {
-        result: { tools: progress ? [tool, progressTool] : [tool] },
+        result: {
+          tools: options.managedTool
+            ? [options.managedTool.definition]
+            : progress
+              ? [tool, progressTool]
+              : [tool],
+        },
       });
+      options.managedTool?.catalogServed();
       progress?.catalogServed();
       trace?.('listed');
     } else if (method === 'tools/call') {
+      if (options.managedTool) {
+        const call = z
+          .object({
+            name: z.literal(options.managedTool.definition.name),
+            arguments: z.unknown(),
+          })
+          .safeParse(params);
+        reply(
+          id,
+          call.success
+            ? { result: options.managedTool.call(call.data.arguments) }
+            : {
+                error: {
+                  code: -32602,
+                  message: 'Unknown managed workflow tool',
+                },
+              },
+        );
+        continue;
+      }
       const call = z
         .object({ name: z.literal(progressTool.name), arguments: z.unknown() })
         .safeParse(params);

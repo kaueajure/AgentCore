@@ -30,6 +30,7 @@ import {
   verifyPilotAccess,
 } from '../dist/context/windows-acl.js';
 import './check-context-evidence.mjs';
+import './check-workflow-test-verdict.mjs';
 import {
   launchProtocol,
   launchHost,

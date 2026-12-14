@@ -168,12 +168,6 @@ export function probeSandbox(
   protectedFiles: string[],
   protectedDirectories: string[] = [],
 ) {
-  const platform =
-    process.platform === 'darwin'
-      ? ['macos']
-      : process.platform === 'linux'
-        ? ['linux']
-        : [];
   const source = `const f=require('node:fs');const {join}=require('node:path');const probe=join(process.cwd(),'.sandbox-probe');
   f.writeFileSync(probe,'probe',{flag:'wx'});f.unlinkSync(probe);
   const denied=(run)=>{try{run();process.exitCode=9}catch(e){if(!['EACCES','EPERM','ENOENT'].includes(e.code)&&process.exitCode!==9)process.exitCode=8}};
@@ -187,21 +181,11 @@ export function probeSandbox(
   try {
     execFileSync(
       binary,
-      [
-        'sandbox',
-        ...platform,
-        '--include-managed-config',
-        '-P',
-        policy,
-        ...isolatedArguments(),
-        '-C',
-        workspace,
-        '--',
-        process.execPath,
+      sandboxCommand(workspace, [
         '-e',
         source,
         JSON.stringify([protectedFiles, protectedDirectories]),
-      ],
+      ]),
       {
         cwd: workspace,
         env: codexEnv(),
@@ -216,6 +200,26 @@ export function probeSandbox(
       'Codex sandbox preflight could not confirm workspace writes and denial of protected paths.',
     );
   }
+}
+
+export function sandboxCommand(workspace: string, args: string[]) {
+  return [
+    'sandbox',
+    ...(process.platform === 'darwin'
+      ? ['macos']
+      : process.platform === 'linux'
+        ? ['linux']
+        : []),
+    '--include-managed-config',
+    '-P',
+    policy,
+    ...isolatedArguments(),
+    '-C',
+    workspace,
+    '--',
+    process.execPath,
+    ...args,
+  ];
 }
 
 export function launchExperiment(

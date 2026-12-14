@@ -8,6 +8,7 @@ import {
 import { classifyCodexFailure } from './codex-diagnostics.js';
 
 const fields = z.object({
+  aggregated_output: z.string().optional(),
   id: z.string().max(128).optional(),
   item_id: z.string().max(128).optional(),
   incident_id: z.string().max(128).optional(),
@@ -236,6 +237,10 @@ export function createCodexForensics(workspace: string) {
       item.type === 'mcp_tool_call' &&
       item.server === 'agentcore' &&
       item.tool === 'agentcore_read_progress';
+    const isWorkflow =
+      item.type === 'mcp_tool_call' &&
+      item.server === 'agentcore' &&
+      item.tool === 'agentcore_workflow';
     const args = z
       .object({
         projectRoot: z.string().optional(),
@@ -254,6 +259,14 @@ export function createCodexForensics(workspace: string) {
             .safeParse(item.result).data
         : undefined;
     const body = response?.content[0]?.text;
+    const workflowArgs = isWorkflow
+      ? z
+          .object({
+            operation: z.enum(['test', 'original']),
+            runId: z.uuid().optional(),
+          })
+          .safeParse(item.arguments).data
+      : undefined;
     let approvedBody;
     if (isProgress && body && response?.isError !== true) {
       try {
@@ -303,6 +316,19 @@ export function createCodexForensics(workspace: string) {
                   },
           }
         : {}),
+      ...(isWorkflow
+        ? {
+            tool: 'agentcore_workflow',
+            arguments: workflowArgs ?? null,
+            response:
+              body === undefined
+                ? null
+                : {
+                    digest: sha256(body),
+                    toolError: response?.isError === true,
+                  },
+          }
+        : {}),
     });
     if (type === 'item.completed' && (failed || response?.isError === true))
       noteFailure('tool.error', item, false, callId, row);
@@ -323,6 +349,24 @@ export function createCodexForensics(workspace: string) {
           ? item.message
           : '');
     const code = classifyCodexFailure([error?.code, message].join(' '));
+    const output =
+      item.type === 'command_execution'
+        ? item.aggregated_output?.slice(-8192)
+        : undefined;
+    const commandDiagnostic =
+      output && /(?:^|\n)\s*(?:AssertionError\b|not ok \d|[Xx] \S)/.test(output)
+        ? 'test-failure'
+        : output &&
+            /(?:command not found|is not recognized as|\bCommandNotFoundException\b)/i.test(
+              output,
+            )
+          ? 'command-unavailable'
+          : output &&
+              /(?:\bEACCES\b|\bEPERM\b|permission denied|access is denied)/i.test(
+                output,
+              )
+            ? 'access-denied'
+            : null;
     const kind =
       event === 'tool.error'
         ? 'tool'
@@ -354,6 +398,9 @@ export function createCodexForensics(workspace: string) {
       excerpt: publicMessage(message),
       relatedOrdinal,
       exitCode: item.exit_code ?? null,
+      ...(item.type === 'command_execution'
+        ? { toolType: 'command_execution', commandDiagnostic }
+        : {}),
     });
     failure(row, kind, fatal || error?.fatal === true, callId, incidentId);
   }

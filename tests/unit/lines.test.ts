@@ -9,6 +9,12 @@ async function collect(lines: AsyncIterable<string | null>) {
   return values;
 }
 
+it('applies the byte limit to the payload rather than the CRLF delimiter', async () => {
+  expect(
+    await collect(boundedLines(Readable.from(['abc\r', '\nlong\r\nok\r']), 3)),
+  ).toEqual(['abc', null, 'ok\r']);
+});
+
 it('preserves empty and fragmentary lines and rejects oversized or malformed UTF-8 by byte length', async () => {
   const unicode = Buffer.from('A🌱\n');
   const input = Readable.from([
